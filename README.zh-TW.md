@@ -52,3 +52,7 @@ node search.mjs v21   # 修正後：請求數不再增加
 - 選擇器依賴 YouTube 目前的行動版 DOM（2026 年 12 月），YouTube 改版就會失效。
 - 實驗紀錄裡有些論點來自語言模型討論（DeepSeek、GLM、Gemini、Opus），沒有在手機上測過的都標示「未驗證」。
 - Mac 重現環境看不到 Safari 原生橫幅、iOS 背景播放規則和首頁廣告。
+
+## 授權
+
+[MIT](LICENSE)

@@ -52,3 +52,7 @@ node search.mjs v21   # fixed behaviour: request count stays flat
 - Selectors depend on YouTube's current mobile DOM (December 2026). They will break when YouTube changes its markup.
 - Several claims in the findings come from language-model discussions (DeepSeek, GLM, Gemini, Opus). They are marked **unverified** wherever they were not tested on the device.
 - The Mac reproduction cannot show Safari's native banner, iOS background-playback rules or home-feed ads.
+
+## License
+
+[MIT](LICENSE)
