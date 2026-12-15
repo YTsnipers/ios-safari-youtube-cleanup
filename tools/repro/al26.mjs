@@ -99,6 +99,7 @@ console.log('playlist', ids.length, 'tracks');
   await SV(p, 'v.currentTime = v.duration - 1'); await w(5000);
   let s = await st(p); const alive = await p.evaluate(() => window.__alive === 1 && !location.search.includes('reloaded'));
   check('C1 曲終被攔下：沒有整頁重載、同頁換到第 2 首並在播', alive && s.page === ids[1] && s.v && !s.v.paused, { alive, ...s });
+  check('C1b 換頁方式是點 YouTube 清單項目', (await p.evaluate(() => window.__cyt.lines.join('|'))).includes('點清單項目'), s);
   check('C2 新 <video> 在 1 秒內被解鎖', s.log.some((l) => l.includes('新播放器已解鎖')) || (await p.evaluate(() => window.__cyt.lines.join('|'))).includes('新播放器已解鎖'), s);
   await p.evaluate(() => window.__setHidden(true)); await w(300);
   await SV(p, 'v.currentTime = v.duration - 1'); await w(5000); s = await st(p);
