@@ -84,7 +84,8 @@
   let order = { list: null, ids: [] };
   let doneFor = null;                 // 已處理過曲終的影片 id（避免 ended 與卡尾偵測重複換頁）
   let target = null, targetUntil = 0; // 換頁後要自動開播的影片 id
-  let navSrc = '', fresh = false;     // 換頁前的串流位址、換頁後是否已載入新串流（避免把上一首當成下一首）
+  let navSrc = '', freshEl = null;   // 換頁前的串流位址、換頁後載入新串流的元素（避免把上一首當成下一首）
+  let okEl = null, okAt = 0;         // 看到在播的元素與時間：同一元素連續 1 秒在播才算開播成功
   let stuckAt = -1, stuckN = 0;
   const kicked = new WeakMap();       // <video> -> 上次嘗試開播的時間
 
@@ -126,7 +127,7 @@
       const i = ids.indexOf(pv), n = ids[i + 1];
       if (i < 0) return log('清單裡找不到本首');
       if (!n) return log('清單結束');
-      const v = player(); navSrc = v ? v.currentSrc : ''; fresh = false;
+      const v = player(); navSrc = v ? v.currentSrc : ''; freshEl = null; okEl = null;
       target = n; targetUntil = now() + 20000;
       go(n, list);
     }).catch((e) => log('清單讀取失敗 ' + e.name));
@@ -138,8 +139,13 @@
     if (now() > targetUntil) { log('自動開播逾時 ' + target); target = null; return; }
     if (pageVid() !== target) return;
     const v = player();
-    if (!v || (!fresh && v.currentSrc === navSrc)) return;
-    if (!v.paused) { log('下一首在播 ' + target); target = null; return; }
+    if (!v || (v !== freshEl && v.currentSrc === navSrc)) return;
+    if (!v.paused) {
+      if (okEl !== v) { okEl = v; okAt = now(); return; }
+      if (now() - okAt >= 1000 && v.isConnected) { log('下一首在播 ' + target); target = null; }
+      return;
+    }
+    okEl = null;
     if (now() - (kicked.get(v) || 0) < 1500) return;
     kicked.set(v, now());
     if (visible()) { v.play().catch((e) => log('開播被擋 ' + e.name)); return; }
@@ -180,7 +186,7 @@
   });
 
   document.addEventListener('ended', (e) => { if (e.target.tagName === 'VIDEO') next('ended'); }, true);
-  document.addEventListener('loadstart', (e) => { if (target && e.target.tagName === 'VIDEO') fresh = true; }, true);
+  document.addEventListener('loadstart', (e) => { if (target && e.target.tagName === 'VIDEO') freshEl = e.target; }, true);
   ['loadedmetadata', 'canplay'].forEach((t) => document.addEventListener(t, (e) => { if (e.target.tagName === 'VIDEO') kick(); }, true));
   // 同一首重播：允許再次觸發曲終
   document.addEventListener('play', (e) => { const v = e.target; if (v.tagName === 'VIDEO' && doneFor === pageVid() && v.duration - v.currentTime > 5) doneFor = null; }, true);
