@@ -8,24 +8,25 @@ A working setup for watching YouTube in **iPhone Safari** without Shorts, sponso
 
 | Goal | Tool | Status |
 |---|---|---|
-| Hide Shorts (home, search, bottom tab) | [`userscripts/clean-youtube-v2.14.user.js`](userscripts/clean-youtube-v2.14.user.js) via the free **Userscripts** app | Verified on device |
+| Hide Shorts (home, search, bottom tab) | [`userscripts/clean-youtube-v2.16.user.js`](userscripts/clean-youtube-v2.16.user.js) via the free **Userscripts** app | Verified on device |
 | Hide the sponsored card on the home feed | same script | Verified on device (single observation) |
 | Search results no longer spin forever | same script (fix is in v2.1+) | Reproduced on Mac, confirmed on device |
-| Background playback that keeps the picture (switching apps, locking) | same script + **Vinegar** (the new one, not Classic; paid, about US$1.99, check the App Store) | v2.11 verified on device; from v2.12 no one-second gap when leaving (Mac simulation, not verified on device) |
+| Background playback that keeps the picture (switching apps, locking) | same script + **Vinegar** (the new one, not Classic; paid, about US$1.99, check the App Store) | v2.11 verified on device; from v2.12 no one-second gap when leaving (Mac simulation, not verified on device). A short hitch on leaving and returning remains; it comes from iOS and no script can remove it (see below) |
 | Albums and Mixes advance to the next track (also in background) | Vinegar setting **Autoplay Next Video**; the script only presses play when the next track loads but does not start in background | Verified on device |
-| Starts playing after a reload | same script (v2.14): starts muted, first tap anywhere turns sound on. iOS does not allow audible playback on a fresh page before a tap | Mac simulation passes, not verified on device |
+| Starts playing after a reload | same script (v2.16): starts muted, calls play() directly if YouTube did not start; first tap anywhere turns sound on. iOS does not allow audible playback on a fresh page before a tap; in Low Power Mode even muted playback needs a tap | Mac simulation passes, not verified on device |
 | Remove the "Open in the YouTube app" banner | **Uninstall (offload) the YouTube app.** No script can do it. | Verified on device |
 
 ### Install
 
 1. Install **Userscripts** from the App Store, enable it in Settings → Apps → Safari → Extensions, allow `youtube.com`.
-2. In the Userscripts app choose a directory under **On My iPhone** (not iCloud) and copy `clean-youtube-v2.14.user.js` into it (AirDrop or Files) and delete older versions (if two copies run, the second disables itself).
+2. In the Userscripts app choose a directory under **On My iPhone** (not iCloud) and copy `clean-youtube-v2.16.user.js` into it (AirDrop or Files) and delete older versions (if two copies run, the second disables itself).
 3. Open `m.youtube.com`. The bottom **Shorts** tab disappears when the script is active.
 4. Install **Vinegar**, enable only **Vinegar** in Safari extensions (turn off Vinegar Classic), and turn on **Autoplay Next Video** in its settings.
 5. Optional: offload the YouTube app (Settings → General → iPhone Storage → YouTube → Offload App) to get rid of the banner.
 
 ## What does not work (so you do not retry it)
 
+- Removing the hitch on leaving and returning with a script. iOS Safari pauses any inline `<video>` with a picture when the app goes to the background (only Picture in Picture and AirPlay are exempt), and on return it rebuilds the video layer and holds audio until the first frame. A script can only resume right after. The only zero-hitch route is system Picture in Picture: Settings → General → Picture in Picture → Start PiP Automatically, play the video fullscreen, then go home (not tested on device).
 - Removing `<meta name="apple-itunes-app">` with a userscript, even injected at `document-start` before DOMContentLoaded.
 - `?noapp=1`, "Request Desktop Website", Private Browsing.
 - Blocking only the `visibilitychange` event. The new Vinegar uses YouTube's own player, which reads `document.visibilityState` and resets the stream when hidden; the getter itself has to be overridden (v2.11+).

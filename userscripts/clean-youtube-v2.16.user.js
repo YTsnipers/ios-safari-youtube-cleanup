@@ -212,19 +212,19 @@
     const tick = setInterval(() => {
       const v = mainVideo(), mp = document.getElementById('movie_player');
       if (touched) return clearInterval(tick);
-      if (now() - t0 > AUTOSTART[1]) { clearInterval(tick); return log('⚠ 自動播放沒成功：播放器沒就緒 ' + (mp ? '' : 'no movie_player ') + (v ? 'src=' + +!!(v.currentSrc || v.src) : 'no video')); }
       if (v && !v.paused) { clearInterval(tick); if (v.muted) autoMuted = true; return log('已在播' + (v.muted ? '（靜音，點一下開聲音）' : '')); }
+      if (now() - t0 > AUTOSTART[1]) { clearInterval(tick); return log('⚠ 自動播放沒成功：播放器沒就緒 ' + (mp ? '' : 'no movie_player ') + (v ? 'src=' + +!!(v.currentSrc || v.src) : 'no video')); }
       if (now() - t0 < AUTOSTART[0] || !mp || typeof mp.playVideo !== 'function' || typeof mp.mute !== 'function') return;
       clearInterval(tick);
       autoMuted = true; mp.mute(); mp.playVideo();
       log('自動播放：靜音起播，點一下開聲音');
       setTimeout(() => {
-        const x = mainVideo();
+        const x = document.querySelector('#movie_player video') || mainVideo(); // 播放器自己的 <video> 優先，不去播頁面上別的預覽影片
         if (touched || played || (x && !x.paused)) return;
         const st = (x ? 'src=' + +!!(x.currentSrc || x.src) + ' rs=' + x.readyState + ' m=' + +x.muted : 'no video') + ' yt=' + (typeof mp.getPlayerState === 'function' ? mp.getPlayerState() : '?');
         if (!x || !(x.currentSrc || x.src)) return log('⚠ 自動播放沒成功：沒載入來源 ' + st);
         x.muted = true;
-        requestPlay(x, '自動播放（直接播）').then((r) => { if (!r) log('⚠ 自動播放沒成功 ' + st); });
+        requestPlay(x, '自動播放（直接播）').then((r) => { if (r) return; log('⚠ 自動播放沒成功 ' + st); check('補檢'); }); // 播放中途切走：系統暫停被 inflight 擋掉，結算後補檢
       }, 3000);
     }, 500);
   }
