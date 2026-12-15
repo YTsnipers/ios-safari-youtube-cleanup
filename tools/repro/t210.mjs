@@ -81,4 +81,21 @@ for (const hidden of [false, true]) {
   check('E' + (hidden ? 2 : 1) + (hidden ? ' 背景' : ' 前景') + '曲終 → Vinegar 自己的換頁照常發生（沒被腳本攔）', url.startsWith('reloaded'), url);
   await b.close();
 }
+// ===== v2.11：背景曲終後，播放器在同一元素載入下一首卻沒開播（iOS 擋掉 YouTube 的 play）→ 腳本補開播 =====
+{
+  const { b, p, w } = await setup({ autoplay: false });
+  await p.goto(`https://m.youtube.com/watch?v=${ids[0]}&list=${LIST}&index=1`, { waitUntil: 'domcontentloaded' });
+  await w(4000); await SV(p, 'v.play()'); await w(1000);
+  await p.evaluate(() => window.__setHidden(true)); await w(300);
+  await SV(p, 'v.currentTime = v.duration - 1'); await w(2500);
+  await SV(p, "fetch('https://shim.test/' + 'zz.mp4').then((r) => r.blob()).then((bb) => { v.src = URL.createObjectURL(bb); })"); await w(4000);
+  let s = await st(p);
+  check('E3 背景換下一首後沒開播 → 腳本補播且有聲', !s.v.paused && !s.v.muted && s.v.t < 6, s);
+  await p.evaluate(() => window.__setHidden(false)); await w(500);
+  await SV(p, 'v.currentTime = v.duration - 1'); await w(2500);
+  await SV(p, "fetch('https://shim.test/' + 'yy.mp4').then((r) => r.blob()).then((bb) => { v.src = URL.createObjectURL(bb); })"); await w(4000);
+  s = await st(p);
+  check('E4 前景同樣情況 → 腳本不插手（前景由 YouTube 自己處理）', s.v.paused, s);
+  await b.close();
+}
 console.log(results.filter(Boolean).length + '/' + results.length + ' passed');
