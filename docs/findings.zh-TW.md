@@ -39,6 +39,21 @@ Mac 上的模擬 DOM 測試有隱藏目標卡片，沒誤傷「Adventure Time」
 - Userscripts 蓋不過 iOS 層的行為。在 Mac 上偽造 `hidden=true` 與 `visibilitychange` 的實驗，只證明 YouTube 自己的 JavaScript 在那種情況會停播。那一層不是真正的問題，保持播放腳本（`tools/repro/keep.js`）最後證明不需要。
 - 解法：**Vinegar Classic** 有 **Audio Only**。新版「Vinegar」設定頁只有顯示工具列、自動播放下一部、影片畫質（自動、144p 到 4320p）、字幕，沒有 Audio Only。機主確認 Audio Only 可在背景繼續播放。
 
+### 4b. 保留畫面的背景播放與專輯連播（v2.4，手機未驗證）
+
+WebKit 原始碼（`HTMLMediaElement.h`、`MediaSessionManagerIOS.mm`，main 分支）的事實：
+
+- 只有 `<video>` 會回報 `hasVideo()`；`<audio>` 就算播影片網址，類型仍是 Audio。
+- iOS 對 Audio 類型不設背景與鎖屏限制；VideoAudio 有 `BackgroundProcessPlaybackRestricted`、`SuspendedUnderLockPlaybackRestricted`。子母畫面只解除前者，所以鎖屏仍會停。
+- 有聲影片開始播放時，會暫停其他不能同時播的媒體（`ConcurrentPlaybackNotPermitted`）；靜音影片屬 Video 類型，不會擠掉 `<audio>`。
+- 新版 WebKit 預設開啟 `RequiresUserGestureToStartAudiblePlaybackWhenHidden`：頁面隱藏時，暫停中的元素不准開始有聲播放。例外有兩個：上一首有手勢解鎖過、且 `ended` 後 1 秒內起播（`MediaFinishedGrace`）；或先靜音起播、播起來後再開聲音（限制只管「從暫停開始」）。v2.4 背景換曲兩條都用。
+
+v2.4 的做法：第一次觸控後，隱藏的 `<audio>` 播 Vinegar `<video>` 的同一個網址，負責出聲；`<video>` 靜音，只負責畫面並跟著聲音對時。切背景、鎖屏時系統只暫停畫面。清單順序從 `/youtubei/v1/next` 取得；一首播完由 `<audio>` 換下一首。在背景時先切頁，讓 Vinegar 先產生下一首的網址。
+
+排除的路線：自己向 `/youtubei/v1/player`（IOS client）要音訊網址。音樂類影片下載約 1 MB 後回 403（要 PO token）。IOS 與 MWEB 都沒有 HLS 網址，ANDROID_VR、TVHTML5 回 LOGIN_REQUIRED。
+
+驗證：`tools/repro/bg24.mjs` 用 Playwright WebKit、真的 m.youtube.com、`fake_vinegar.js` 假 Vinegar 與本機測試影片，24 項全過（連三輪），並經兩輪 Gemini 審查修正。iOS 真正的背景與鎖屏行為，以及 Vinegar 是否在背景載入下一首，都要手機實測。代價是同一支影片下載兩份，流量約加倍。
+
 ## 5. 「Open in the YouTube app」橫幅
 
 **結論：原因是手機裡裝了 YouTube App。卸載（Offload）App 後橫幅消失。**

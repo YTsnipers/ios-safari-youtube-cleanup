@@ -12,6 +12,7 @@
 | 隱藏首頁贊助商卡片 | 同一支腳本 | 手機實測有效（只看過一次） |
 | 搜尋結果不再一直轉圈 | 同一支腳本（v2.1 起修正） | Mac 重現、手機確認 |
 | 離開 Safari 後繼續播放聲音 | **Vinegar Classic**（付費，機主回報約 US$1.99，請以 App Store 為準）→ 畫質選 **Audio Only** | 手機實測有效 |
+| 保留畫面的背景播放、專輯自動下一首 | `userscripts/clean-youtube-v2.4.user.js` ＋ Vinegar Classic 一般畫質（見 [findings 4b](docs/findings.zh-TW.md)） | Mac 模擬 24/24 通過，手機未驗證 |
 | 去掉「Open in the YouTube app」橫幅 | **卸載（Offload）YouTube App**。腳本做不到 | 手機實測有效 |
 
 ### 安裝

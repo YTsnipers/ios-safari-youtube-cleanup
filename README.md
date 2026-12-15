@@ -12,6 +12,7 @@ A working setup for watching YouTube in **iPhone Safari** without Shorts, sponso
 | Hide the sponsored card on the home feed | same script | Verified on device (single observation) |
 | Search results no longer spin forever | same script (fix is in v2.1+) | Reproduced on Mac, confirmed on device |
 | Keep audio playing after leaving Safari | **Vinegar Classic** (paid, about US$1.99 as reported by the owner; check the App Store) → set video quality to **Audio Only** | Verified on device |
+| Background playback that keeps the picture, plus album autoplay | `userscripts/clean-youtube-v2.4.user.js` + Vinegar Classic at normal quality (see [findings 4b](docs/findings.md)) | 24/24 in Mac simulation, not verified on device |
 | Remove the "Open in the YouTube app" banner | **Uninstall (offload) the YouTube app.** No script can do it. | Verified on device |
 
 ### Install

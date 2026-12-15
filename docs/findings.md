@@ -39,6 +39,21 @@ A mock-DOM test on Mac hid the intended cards and left "Adventure Time" and "Liv
 - Userscripts cannot override that iOS-level behaviour. A script that faked `hidden=true` and `visibilitychange` on Mac proved only that YouTube's own JavaScript stops playback in that case. That layer was not the real problem, and the keep-playing script (`tools/repro/keep.js`) turned out to be unnecessary.
 - Fix: **Vinegar Classic** exposes **Audio Only**. The new "Vinegar" settings screen has Show Toolbar, Autoplay Next Video, Video Quality (Automatic, 144p to 4320p) and Subtitles, with no Audio Only option. Owner-confirmed that Audio Only keeps playing in the background.
 
+### 4b. Background playback that keeps the picture, and album autoplay (v2.4, not verified on device)
+
+Facts from WebKit source (`HTMLMediaElement.h`, `MediaSessionManagerIOS.mm`, main branch):
+
+- Only `<video>` reports `hasVideo()`, so an `<audio>` element is media type Audio even when it plays a video URL.
+- iOS puts no background or lock restriction on Audio. VideoAudio gets `BackgroundProcessPlaybackRestricted` and `SuspendedUnderLockPlaybackRestricted`. Picture-in-picture lifts only the first, so locking still stops it.
+- An unmuted video that starts playing pauses other media that cannot play concurrently. A muted video is type Video and does not pause `<audio>`.
+- Newer WebKit enables `RequiresUserGestureToStartAudiblePlaybackWhenHidden` by default: while the page is hidden, a paused element may not start audible playback. There are two exceptions. One is starting within 1 second of `ended` on an element that was unlocked by a gesture (`MediaFinishedGrace`). The other is starting muted and unmuting once playing, because the rule only covers starting from paused. v2.4 uses both for background track changes.
+
+What v2.4 does: after the first tap, a hidden `<audio>` plays the same URL as Vinegar's `<video>` and carries the sound. The `<video>` is muted, shows the picture, and stays synced to the audio. Going to the background or locking pauses only the picture. Playlist order comes from `/youtubei/v1/next`, and `<audio>` advances when a track ends. In the background the page navigates ahead so Vinegar produces the next URL.
+
+Rejected route: fetching audio URLs ourselves from `/youtubei/v1/player` (IOS client). Music content returns 403 after about 1 MB because a PO token is required. Neither IOS nor MWEB returns an HLS URL, and ANDROID_VR and TVHTML5 return LOGIN_REQUIRED.
+
+Verification: `tools/repro/bg24.mjs` runs Playwright WebKit on the real m.youtube.com with a fake Vinegar (`fake_vinegar.js`) and local test media. All 24 checks passed in three consecutive runs, after two rounds of Gemini review fixes. Real iOS background and lock behaviour, and whether Vinegar loads the next track while in the background, still need a device test. Cost: the same video is downloaded twice, so bandwidth roughly doubles.
+
 ## 5. The "Open in the YouTube app" banner
 
 **Result: caused by the YouTube app being installed. Uninstalling (offloading) the app removed it.**
