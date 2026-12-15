@@ -32,7 +32,9 @@ iPhone Safari m.youtube.com + Userscripts App + **新版 Vinegar**（非 Classic
    ```
 5. 放 `~/Downloads/clean-youtube-v2.16.user.js`、提醒刪 v2.15、README 版本號改 v2.16、commit（**push 要先問**）
 
-另：v2.15 的 Gemini 驗收審查（`--base 7e480cf --deep`）在舊帳號 session 背景跑，換帳號後大概沒了；需要就重跑。
+另：v2.15 的 Gemini 驗收審查已完成，結果在 `docs/handoff/gemini_v215_review.md`（needs-attention，2 項），**v2.16 一併修**：
+- HIGH：autoMutedV 延到 3 秒後才設 → 起播後 3 秒內點擊開不了聲音且 touched 永久鎖死；playVideo 失敗時 mute() 沒還原
+- MEDIUM：check() 的 .then 沒檢查 back() 是否已發生 → 快速切回時 resumed 被設 true，鎖死下次背景續播；check() 少 inflight.has(v) 守衛 → fails 重複計數（建議加 leaveId 世代計數器）
 
 ## 自動播放失敗：已知事實與假設
 - 規則 3 程式碼（v2.15 約 206–218 行）：/watch 頁 3 秒後若沒在播 → `mp.mute(); mp.playVideo()`，再 3 秒檢查，仍 paused／沒 video → 印「⚠ 自動播放沒成功（paused|no video）」
@@ -64,4 +66,5 @@ iPhone Safari m.youtube.com + Userscripts App + **新版 Vinegar**（非 Classic
 - `docs/handoff/devin_prompt2.md`：上次給 Devin 的 prompt（v2.14 帶行號）
 - `docs/handoff/devin_review.md`：Devin 對 v2.14 的審查（v2.15 已修大部分；P1-5 與拿掉 stopImmediatePropagation 刻意不採用）
 - `docs/handoff/t215.out`：v2.15 測試輸出
+- `docs/handoff/gemini_v215_review.md`：agy neon 對 v2.15 的驗收審查原文
 - WebKit 原始碼原本在舊 session scratchpad（可能已清）
