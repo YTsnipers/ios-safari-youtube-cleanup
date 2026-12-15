@@ -9,8 +9,14 @@ const media = [0, 1, 2, 3].map((i) => fs.readFileSync(new URL(`media/t${i}.mp4`,
 const results = [];
 const check = (name, ok, info) => { results.push(ok); console.log(ok ? 'PASS' : 'FAIL', name, ok ? '' : JSON.stringify(info)); };
 
-async function setup({ autoplay = true, flags = {} } = {}) {
+async function setup({ autoplay = true, flags = {}, fakeHls = false } = {}) {
   const b = await webkit.launch(); const c = await b.newContext({ ...devices['iPhone 15'], locale: 'en-US' });
+  // v2.9：腳本用 fetch 抓下一首的 /watch HTML 取 HLS 網址；測試把它換成假 Vinegar 用的 mp4（換歌機制跟格式無關）
+  if (fakeHls) await c.route(/m\.youtube\.com\/watch\?/, (route) => {
+    if (route.request().resourceType() !== 'fetch') return route.continue();
+    const id = new URL(route.request().url()).searchParams.get('v');
+    route.fulfill({ status: 200, contentType: 'text/html', body: `<script>var ytInitialPlayerResponse = {"streamingData":{"hlsManifestUrl":"https:\\/\\/shim.test\\/${id}.mp4"},"videoDetails":{"videoId":"${id}","title":"T ${id}","author":"A"}};</script>` });
+  });
   await c.route('https://shim.test/**', (route) => {
     const id = route.request().url().split('/').pop().replace('.mp4', '');
     route.fulfill({ status: 200, body: media[(id.charCodeAt(0) + id.charCodeAt(1)) % 4], headers: { 'Content-Type': 'video/mp4', 'Access-Control-Allow-Origin': '*' } });
@@ -109,6 +115,32 @@ console.log('playlist', ids.length, 'tracks');
   await p.reload({ waitUntil: 'domcontentloaded' }); await w(1500);
   const lg = await p.evaluate(() => window.__cyt.lines.join('|'));
   check('C4 整頁重載後還看得到重載前的紀錄', lg.includes('整頁卸載') && lg.includes('（重新載入）'), lg.slice(-300));
+  await b.close();
+}
+// ===== v2.9：原地換歌（不換頁，同一個 <video> 換來源） =====
+{
+  const { b, p, w } = await setup({ autoplay: false, fakeHls: true, flags: { __reloadOnEnd: true } });
+  await p.goto(`https://m.youtube.com/watch?v=${ids[0]}&list=${LIST}&index=1`, { waitUntil: 'domcontentloaded' });
+  await w(4000); await SV(p, 'v.play()'); await w(3000);
+  await p.evaluate(() => { window.__alive = 1; document.querySelector('video[data-shim]').__orig = 1; });
+  const info = async () => ({ ...(await st(p)), src: await SV(p, 'return v.src'), same: await SV(p, 'return v.__orig === 1'), alive: await p.evaluate(() => window.__alive === 1), url: await p.evaluate(() => location.search) });
+  let lg = await p.evaluate(() => window.__cyt.lines.join('|'));
+  check('D0 預載下一首 HLS 成功', lg.includes('下一首已備好（HLS'), lg.slice(-300));
+  await SV(p, 'v.currentTime = v.duration - 1'); await w(3000);
+  let s = await info();
+  check('D1 前景曲終 → 不重載、同一個 <video> 換成第 2 首並在播', s.alive && s.same && s.src.includes(ids[1]) && !s.v.paused && s.v.t < 5 && s.url.includes(ids[0]), s);
+  await w(2500);
+  await p.evaluate(() => window.__setHidden(true)); await w(300);
+  await SV(p, 'v.currentTime = v.duration - 1'); await w(3000); s = await info();
+  check('D2 背景曲終 → 第 3 首有聲在播、沒重載', s.alive && s.same && s.src.includes(ids[2]) && !s.v.paused && !s.v.muted, s);
+  await w(2500);
+  await SV(p, 'v.currentTime = v.duration - 1'); await w(3000); s = await info();
+  check('D3 背景連續第二次 → 第 4 首在播', s.alive && s.src.includes(ids[3]) && !s.v.paused && !s.v.muted, s);
+  await p.evaluate(() => window.__setHidden(false)); await w(2500);
+  await SV(p, 'v.currentTime = v.duration - 1'); await w(3000); s = await info();
+  check('D4 回前景再一次 → 第 5 首在播', s.alive && s.src.includes(ids[4]) && !s.v.paused, s);
+  const ms = await p.evaluate(() => navigator.mediaSession && navigator.mediaSession.metadata && navigator.mediaSession.metadata.title);
+  check('D5 鎖屏資訊換成新曲名', ms === 'T ' + ids[4], ms);
   await b.close();
 }
 console.log(results.filter(Boolean).length + '/' + results.length + ' passed');
