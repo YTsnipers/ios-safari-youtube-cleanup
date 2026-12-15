@@ -3,10 +3,19 @@
 (() => {
   let v = null;
   setInterval(() => {
-    document.querySelectorAll('video').forEach((x) => { if (x !== v && (x.currentSrc || '').startsWith('blob:')) { x.muted = true; if (!x.paused) x.pause(); } });
+    document.querySelectorAll('video').forEach((x) => {
+      if (x === v || x.dataset.shim) return;
+      if (window.__blobSrc) { x.muted = true; x.pause(); x.remove(); return; } // 手機探針：頁面上只剩 Vinegar 一個 <video>
+      if ((x.currentSrc || '').startsWith('blob:')) { x.muted = true; if (!x.paused) x.pause(); }
+    });
     if (location.pathname !== '/watch' || !document.body) return;
     const id = new URLSearchParams(location.search).get('v');
     if (!v || !v.isConnected) { v = document.createElement('video'); v.setAttribute('playsinline', ''); v.controls = true; v.dataset.shim = '1'; v.style.cssText = 'position:fixed;top:0;left:0;width:320px;height:180px;z-index:9999;background:#000'; document.body.appendChild(v); }
-    if (v.dataset.vid !== id) { v.dataset.vid = id; v.src = 'https://shim.test/' + id + '.mp4'; if (!window.__noAutoplay) v.play().catch(() => {}); }
+    if (v.dataset.vid !== id) {
+      v.dataset.vid = id;
+      const u = 'https://shim.test/' + id + '.mp4', start = () => { if (!window.__noAutoplay) v.play().catch(() => {}); };
+      if (window.__blobSrc) fetch(u).then((r) => r.blob()).then((b) => { if (v.dataset.vid === id) { v.src = URL.createObjectURL(b); start(); } }); // 手機上 Vinegar 是 blob 來源
+      else { v.src = u; start(); }
+    }
   }, 200);
 })();
