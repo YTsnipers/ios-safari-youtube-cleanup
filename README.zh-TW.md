@@ -8,26 +8,28 @@
 
 | 目標 | 工具 | 狀態 |
 |---|---|---|
-| 隱藏 Shorts（首頁、搜尋、底部分頁） | 免費的 **Userscripts** App 跑 [`userscripts/clean-youtube-v2.3.user.js`](userscripts/clean-youtube-v2.3.user.js) | 手機實測有效 |
+| 隱藏 Shorts（首頁、搜尋、底部分頁） | 免費的 **Userscripts** App 跑 [`userscripts/clean-youtube-v2.14.user.js`](userscripts/clean-youtube-v2.14.user.js) | 手機實測有效 |
 | 隱藏首頁贊助商卡片 | 同一支腳本 | 手機實測有效（只看過一次） |
 | 搜尋結果不再一直轉圈 | 同一支腳本（v2.1 起修正） | Mac 重現、手機確認 |
-| 離開 Safari 後繼續播放聲音 | **Vinegar Classic**（付費，機主回報約 US$1.99，請以 App Store 為準）→ 畫質選 **Audio Only** | 手機實測有效 |
-| 保留畫面的背景播放、專輯自動下一首 | `userscripts/clean-youtube-v2.4.user.js` ＋ Vinegar Classic 一般畫質（見 [findings 4b](docs/findings.zh-TW.md)） | Mac 模擬 24/24 通過，手機未驗證 |
+| 保留畫面的背景播放（切 App、鎖屏不停） | 同一支腳本 ＋ **Vinegar**（新版，不是 Classic；付費約 US$1.99，請以 App Store 為準） | v2.11 手機實測有效；v2.12 起切走不再卡一秒（Mac 模擬，手機未驗證） |
+| 專輯／合輯自動下一首（含背景） | Vinegar 設定開 **Autoplay Next Video**；腳本只在背景下一首沒開播時補按 | 手機實測有效 |
+| 重新整理後自己開始播 | 同一支腳本（v2.14）：靜音起播，第一次點畫面開聲音。iOS 不准新頁面沒點過就有聲播放 | Mac 模擬通過，手機未驗證 |
 | 去掉「Open in the YouTube app」橫幅 | **卸載（Offload）YouTube App**。腳本做不到 | 手機實測有效 |
 
 ### 安裝
 
 1. 從 App Store 安裝 **Userscripts**，到 設定 → App → Safari → 延伸功能 啟用並允許 `youtube.com`。
-2. 在 Userscripts App 選一個放在「**在我的 iPhone 上**」的資料夾（不要放 iCloud），把 `clean-youtube-v2.3.user.js` 放進去（AirDrop 或 Files）。
+2. 在 Userscripts App 選一個放在「**在我的 iPhone 上**」的資料夾（不要放 iCloud），把 `clean-youtube-v2.14.user.js` 放進去（AirDrop 或 Files），舊版刪掉（同時開兩份，第二份會自己停用）。
 3. 開 `m.youtube.com`。腳本生效時，底部的 **Shorts** 分頁會消失。
-4. 安裝 **Vinegar Classic**；要背景播放就在設定選 **Audio Only**。
+4. 安裝 **Vinegar**，在 Safari 延伸功能只開 **Vinegar**（關掉 Vinegar Classic），設定開 **Autoplay Next Video**。
 5. 選用：卸載 YouTube App（設定 → 一般 → iPhone 儲存空間 → YouTube → 卸載 App），橫幅就不會出現。
 
 ## 試過沒用的做法（不用再試）
 
 - 用腳本刪 `<meta name="apple-itunes-app">`，即使在 `document-start`、DOMContentLoaded 之前注入也沒用。
 - `?noapp=1`、「請求桌面版網站」、無痕分頁。
-- 偽造 `visibilitychange` 的「保持播放」腳本。切分頁本來就不會暫停，離開 Safari 是 iOS 暫停的，不是網頁。
+- 只擋 `visibilitychange` 事件。新版 Vinegar 用 YouTube 自己的播放器，它直接讀 `document.visibilityState`，發現背景就重設串流；要改寫 `visibilityState` getter 才有效（v2.11 起）。
+- 搭 Vinegar Classic 用腳本換下一首：任何換頁在 iPhone 上都變成整頁重新載入，音樂影片拿不到 HLS 網址而掉進 Fallback 模式（v2.5–v2.9）。
 
 細節、數字和推論見 [docs/findings.zh-TW.md](docs/findings.zh-TW.md)。
 

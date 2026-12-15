@@ -8,26 +8,28 @@ A working setup for watching YouTube in **iPhone Safari** without Shorts, sponso
 
 | Goal | Tool | Status |
 |---|---|---|
-| Hide Shorts (home, search, bottom tab) | [`userscripts/clean-youtube-v2.3.user.js`](userscripts/clean-youtube-v2.3.user.js) via the free **Userscripts** app | Verified on device |
+| Hide Shorts (home, search, bottom tab) | [`userscripts/clean-youtube-v2.14.user.js`](userscripts/clean-youtube-v2.14.user.js) via the free **Userscripts** app | Verified on device |
 | Hide the sponsored card on the home feed | same script | Verified on device (single observation) |
 | Search results no longer spin forever | same script (fix is in v2.1+) | Reproduced on Mac, confirmed on device |
-| Keep audio playing after leaving Safari | **Vinegar Classic** (paid, about US$1.99 as reported by the owner; check the App Store) → set video quality to **Audio Only** | Verified on device |
-| Background playback that keeps the picture, plus album autoplay | `userscripts/clean-youtube-v2.4.user.js` + Vinegar Classic at normal quality (see [findings 4b](docs/findings.md)) | 24/24 in Mac simulation, not verified on device |
+| Background playback that keeps the picture (switching apps, locking) | same script + **Vinegar** (the new one, not Classic; paid, about US$1.99, check the App Store) | v2.11 verified on device; from v2.12 no one-second gap when leaving (Mac simulation, not verified on device) |
+| Albums and Mixes advance to the next track (also in background) | Vinegar setting **Autoplay Next Video**; the script only presses play when the next track loads but does not start in background | Verified on device |
+| Starts playing after a reload | same script (v2.14): starts muted, first tap anywhere turns sound on. iOS does not allow audible playback on a fresh page before a tap | Mac simulation passes, not verified on device |
 | Remove the "Open in the YouTube app" banner | **Uninstall (offload) the YouTube app.** No script can do it. | Verified on device |
 
 ### Install
 
 1. Install **Userscripts** from the App Store, enable it in Settings → Apps → Safari → Extensions, allow `youtube.com`.
-2. In the Userscripts app choose a directory under **On My iPhone** (not iCloud) and copy `clean-youtube-v2.3.user.js` into it (AirDrop or Files).
+2. In the Userscripts app choose a directory under **On My iPhone** (not iCloud) and copy `clean-youtube-v2.14.user.js` into it (AirDrop or Files) and delete older versions (if two copies run, the second disables itself).
 3. Open `m.youtube.com`. The bottom **Shorts** tab disappears when the script is active.
-4. Install **Vinegar Classic**; in its settings pick **Audio Only** if you want background playback.
+4. Install **Vinegar**, enable only **Vinegar** in Safari extensions (turn off Vinegar Classic), and turn on **Autoplay Next Video** in its settings.
 5. Optional: offload the YouTube app (Settings → General → iPhone Storage → YouTube → Offload App) to get rid of the banner.
 
 ## What does not work (so you do not retry it)
 
 - Removing `<meta name="apple-itunes-app">` with a userscript, even injected at `document-start` before DOMContentLoaded.
 - `?noapp=1`, "Request Desktop Website", Private Browsing.
-- Keep-playing scripts that fake `visibilitychange`. Tab switching never paused the video, and leaving Safari is paused by iOS, not by the page.
+- Blocking only the `visibilitychange` event. The new Vinegar uses YouTube's own player, which reads `document.visibilityState` and resets the stream when hidden; the getter itself has to be overridden (v2.11+).
+- Advancing tracks from the script with Vinegar Classic: every navigation became a full reload on iPhone, and music videos have no HLS URL, so playback fell into Fallback mode (v2.5–v2.9).
 
 Details, numbers and the reasoning are in [docs/findings.md](docs/findings.md).
 
