@@ -10,7 +10,8 @@
     });
     if (location.pathname !== '/watch' || !document.body) return;
     const id = new URLSearchParams(location.search).get('v');
-    if (!v || !v.isConnected) { v = document.createElement('video'); v.setAttribute('playsinline', ''); v.controls = true; v.dataset.shim = '1'; v.style.cssText = 'position:fixed;top:0;left:0;width:320px;height:180px;z-index:9999;background:#000'; document.body.appendChild(v); }
+    if (window.__newEl && v && v.dataset.vid && v.dataset.vid !== id) { v.remove(); v = null; } // 每首換新 <video>
+    if (!v || !v.isConnected) { v = document.createElement('video'); v.setAttribute('playsinline', ''); v.controls = true; v.dataset.shim = '1'; if (window.__reloadOnEnd) v.addEventListener('ended', (e) => { location.href = '/watch?v=' + e.target.dataset.vid + '&reloaded=1'; }); /* 模擬曲終整頁重載 */ v.style.cssText = 'position:fixed;top:0;left:0;width:320px;height:180px;z-index:9999;background:#000'; document.body.appendChild(v); }
     if (v.dataset.vid !== id) {
       v.dataset.vid = id;
       const u = 'https://shim.test/' + id + '.mp4', start = () => { if (!window.__noAutoplay) v.play().catch(() => {}); };

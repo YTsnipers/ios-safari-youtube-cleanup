@@ -9,7 +9,7 @@ const media = [0, 1, 2, 3].map((i) => fs.readFileSync(new URL(`media/t${i}.mp4`,
 const results = [];
 const check = (name, ok, info) => { results.push(ok); console.log(ok ? 'PASS' : 'FAIL', name, ok ? '' : JSON.stringify(info)); };
 
-async function setup({ autoplay = true } = {}) {
+async function setup({ autoplay = true, flags = {} } = {}) {
   const b = await webkit.launch(); const c = await b.newContext({ ...devices['iPhone 15'], locale: 'en-US' });
   await c.route('https://shim.test/**', (route) => {
     const id = route.request().url().split('/').pop().replace('.mp4', '');
@@ -23,6 +23,7 @@ async function setup({ autoplay = true } = {}) {
     window.__blobSrc = true;
   });
   if (!autoplay) await c.addInitScript(() => { window.__noAutoplay = true; });
+  await c.addInitScript((f) => Object.assign(window, f), flags);
   await c.addInitScript(fs.readFileSync(new URL('fake_vinegar.js', import.meta.url), 'utf8'));
   await c.addInitScript(script);
   const p = await c.newPage();
@@ -87,6 +88,26 @@ console.log('playlist', ids.length, 'tracks');
   await SV(p, 'v.currentTime = v.duration - 1'); await w(4000);
   const s = await st(p);
   check('A5 不在清單裡的影片播完 → 不換頁', s.page === ids[0], s);
+  await b.close();
+}
+// ===== v2.7：Vinegar 曲終整頁重載、每首換新 <video> =====
+{
+  const { b, p, w } = await setup({ autoplay: false, flags: { __reloadOnEnd: true, __newEl: true } });
+  await p.goto(`https://m.youtube.com/watch?v=${ids[0]}&list=${LIST}&index=1`, { waitUntil: 'domcontentloaded' });
+  await w(4000); await SV(p, 'v.play()'); await w(1000);
+  await p.evaluate(() => { window.__alive = 1; });
+  await SV(p, 'v.currentTime = v.duration - 1'); await w(5000);
+  let s = await st(p); const alive = await p.evaluate(() => window.__alive === 1 && !location.search.includes('reloaded'));
+  check('C1 曲終被攔下：沒有整頁重載、同頁換到第 2 首並在播', alive && s.page === ids[1] && s.v && !s.v.paused, { alive, ...s });
+  check('C2 新 <video> 在 1 秒內被解鎖', s.log.some((l) => l.includes('新播放器已解鎖')) || (await p.evaluate(() => window.__cyt.lines.join('|'))).includes('新播放器已解鎖'), s);
+  await p.evaluate(() => window.__setHidden(true)); await w(300);
+  await SV(p, 'v.currentTime = v.duration - 1'); await w(5000); s = await st(p);
+  const alive2 = await p.evaluate(() => window.__alive === 1);
+  check('C3 背景曲終也不重載、第 3 首有聲在播', alive2 && s.page === ids[2] && !s.v.paused && !s.v.muted, { alive2, ...s });
+  await p.evaluate(() => window.__setHidden(false));
+  await p.reload({ waitUntil: 'domcontentloaded' }); await w(1500);
+  const lg = await p.evaluate(() => window.__cyt.lines.join('|'));
+  check('C4 整頁重載後還看得到重載前的紀錄', lg.includes('整頁卸載') && lg.includes('（重新載入）'), lg.slice(-300));
   await b.close();
 }
 console.log(results.filter(Boolean).length + '/' + results.length + ' passed');
