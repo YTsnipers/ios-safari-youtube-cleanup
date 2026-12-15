@@ -1,0 +1,9 @@
+## v2.15
+23/23 passed
+## v2.14
+FAIL G1 使用者暫停 1.5 秒後才切走 → 不動 {"page":"4qNRgzHTQsk","audios":0,"v":{"src":"blob:","t":2.39,"d":25,"paused":false,"muted":false},"log":["04:09:27.021 已在播（靜音，點一下開聲
+FAIL G2 續播成功後 0.6 秒又被原生暫停（鎖屏按暫停）→ 不動 {"page":"4qNRgzHTQsk","audios":0,"v":{"src":"blob:","t":5.06,"d":25,"paused":false,"muted":false},"log":["04:09:35.461 回前景"
+FAIL G4 頁面內輸入框失焦後拔耳機（系統暫停）→ 不動 {"page":"4qNRgzHTQsk","audios":0,"v":{"src":"blob:","t":8.18,"d":25,"paused":false,"muted":false},"log":["04:09:40.931 回前景","04:0
+FAIL G5 先離焦 3 秒（控制中心）再進背景被系統暫停 → 續播 {"page":"4qNRgzHTQsk","audios":0,"v":{"src":"blob:","t":12.1,"d":25,"paused":true,"muted":false},"log":["04:09:41.848 暫停（系統）
+FAIL G6 前景曲終後才切走、下一首沒開播 → 不主動播（交給 Vinegar） {"page":"4qNRgzHTQsk","audios":0,"v":{"src":"blob:","t":3.09,"d":25,"paused":false,"muted":false},"log":["04:09:49.79
+18/23 passed
