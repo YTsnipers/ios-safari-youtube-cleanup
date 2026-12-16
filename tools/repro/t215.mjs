@@ -3,7 +3,7 @@
 // 用法：node al26.mjs <腳本路徑>
 import { webkit, devices } from 'playwright';
 import fs from 'fs';
-const script = fs.readFileSync(process.argv[2], 'utf8');
+const scripts = process.argv.slice(2).map((f) => fs.readFileSync(f, 'utf8')); // 可給多支腳本，照順序注入
 const LIST = 'PL_ZtFZKd5QfWHAP6-EEaEpunV0KTkrqRB';
 const media = [0, 1, 2, 3].map((i) => fs.readFileSync(new URL(`media/t${i}.mp4`, import.meta.url)));
 const results = [];
@@ -34,7 +34,7 @@ async function setup({ autoplay = true, flags = {}, fakeHls = false } = {}) {
   if (!autoplay) await c.addInitScript(() => { window.__noAutoplay = true; });
   await c.addInitScript((f) => Object.assign(window, f), flags);
   await c.addInitScript(fs.readFileSync(new URL('fake_vinegar.js', import.meta.url), 'utf8'));
-  await c.addInitScript(script);
+  for (const sc of scripts) await c.addInitScript(sc);
   const p = await c.newPage();
   return { b, p, w: (ms) => p.waitForTimeout(ms) };
 }

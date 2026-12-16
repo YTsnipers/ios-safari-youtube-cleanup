@@ -3,7 +3,7 @@
 // 用法：node sim216.mjs <腳本路徑>
 import { webkit, devices } from 'playwright';
 import fs from 'fs';
-const script = fs.readFileSync(process.argv[2], 'utf8');
+const scripts = process.argv.slice(2).map((f) => fs.readFileSync(f, 'utf8')); // 可給多支腳本，照順序注入
 const VID = 'jNQXAC9IVRw';
 const results = [];
 const check = (name, ok, info) => { results.push(ok); console.log(ok ? 'PASS' : 'FAIL', name, JSON.stringify(info)); };
@@ -13,7 +13,7 @@ async function reload({ block = 0, delayMedia = 0, tapAt = 0, wait = 13000 }) {
   const b = await webkit.launch(); const c = await b.newContext({ ...devices['iPhone 15'], locale: 'en-US' });
   await c.addInitScript((ms) => { window.__blockAutoplayMs = ms; }, block);
   await c.addInitScript(fs.readFileSync(new URL('ios_gesture_sim.js', import.meta.url), 'utf8'));
-  await c.addInitScript(script);
+  for (const sc of scripts) await c.addInitScript(sc);
   const p = await c.newPage();
   const navs = []; p.on('framenavigated', (f) => { if (f === p.mainFrame()) navs.push(((Date.now() - T0) / 1000).toFixed(1) + ' ' + f.url().split('?')[1]); });
   const T0 = Date.now();
@@ -65,7 +65,7 @@ async function reload({ block = 0, delayMedia = 0, tapAt = 0, wait = 13000 }) {
     window.__back = () => { hidden = false; document.dispatchEvent(new Event('visibilitychange')); window.dispatchEvent(new Event('focus')); };
   });
   await c.addInitScript(fs.readFileSync(new URL('fake_vinegar.js', import.meta.url), 'utf8'));
-  await c.addInitScript(script);
+  for (const sc of scripts) await c.addInitScript(sc);
   const p = await c.newPage(); const w = (ms) => p.waitForTimeout(ms);
   await p.goto('https://m.youtube.com/watch?v=' + VID, { waitUntil: 'domcontentloaded' });
   await w(4000); await p.evaluate(() => { const v = document.querySelector('video[data-shim]'); v.muted = false; if (v.paused) v.play(); }); await w(1000);
