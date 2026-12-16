@@ -21,7 +21,7 @@ ws.onmessage = (e) => {
 let started = false;
 async function go() {
   if (started) return; started = true;
-  const r = await call('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
+  const r = await call('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true, emulateUserGesture: !!process.env.GESTURE });
   const v = r.result && r.result.result;
   console.log(r.error ? 'ERR ' + JSON.stringify(r.error) : v && 'value' in v ? (typeof v.value === 'string' ? v.value : JSON.stringify(v.value, null, 1)) : JSON.stringify(r.result));
   ws.close(); process.exit(0);

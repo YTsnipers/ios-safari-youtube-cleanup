@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Clean YouTube
 // @namespace    https://github.com/YTsnipers
-// @version      3.4
+// @version      3.5
 // @description  Hide Shorts and the app banner; keep playing in background (with Vinegar) without pausing on switch-away/back; autoplay within ~1s of load
 // @match        https://m.youtube.com/*
 // @match        https://www.youtube.com/*
@@ -72,7 +72,7 @@ CYT.ui && (function () {
 CYT.play && (function () {
   'use strict';
   if (location.hostname !== 'm.youtube.com') return;
-  const VERSION = '3.4';
+  const VERSION = '3.5';
   const DEBUG = true; // 左下角顯示最近事件，手機測試用；確認正常後改 false
   // 冪等：同一頁只跑一份（例如舊版沒刪、或注入兩次）；第二份若再改寫 visibilityState 會讀到假值而失效
   if (window.__cytBg) return console.warn('[cyt] 已有 ' + window.__cytBg + ' 在跑，' + VERSION + ' 不啟動');
@@ -138,8 +138,8 @@ CYT.play && (function () {
   let tapAt = 0, tx = 0, ty = 0;
   window.addEventListener('touchstart', (e) => { const t = e.touches[0]; if (t) { tx = t.clientX; ty = t.clientY; } }, { capture: true, passive: true });
   // 原地點一下的 touchend 也算手勢：點 <video> 叫出控制列時 YouTube 吃掉 click，只剩 touchend（捲動結束的 touchend 不算）
-  window.addEventListener('touchend', (e) => { const t = e.changedTouches[0]; if (e.isTrusted && t && Math.abs(t.clientX - tx) < 10 && Math.abs(t.clientY - ty) < 10) { tapAt = now(); firstTap(); } }, { capture: true, passive: true });
-  window.addEventListener('click', (e) => { if (e.isTrusted) { tapAt = now(); firstTap(); } }, true);
+  window.addEventListener('touchend', (e) => { const t = e.changedTouches[0]; if (e.isTrusted && t && Math.abs(t.clientX - tx) < 10 && Math.abs(t.clientY - ty) < 10) { tapAt = now(); firstTap(); tapVideo(e); } }, { capture: true, passive: true });
+  window.addEventListener('click', (e) => { if (e.isTrusted) { tapAt = now(); firstTap(); tapVideo(e); } }, true);
   const byTap = () => now() - tapAt < JS_PAUSE_WINDOW;
   const bySystem = (v) => now() - (jsPauseAt.get(v) || 0) > JS_PAUSE_WINDOW && !byTap();
 
@@ -195,11 +195,11 @@ CYT.play && (function () {
     log('暫停（' + (p.sys ? '系統' : byTap() ? '點擊' : 'JS') + '）');
   }, true);
   // 捕獲階段會收到頁面內元素（搜尋框、按鈕）的 focus/blur，只算 window 本身的
-  window.addEventListener('blur', (e) => { if (e.target !== window) return; tapAt = 0; blurAt = now(); markLeave(); check('離焦'); log('離開焦點'); }, true);
+  window.addEventListener('blur', (e) => { if (e.target !== window) return; tapAt = 0; blurAt = now(); markLeave(); check('離焦'); videoOff('離焦'); log('離開焦點'); }, true);
   window.addEventListener('focus', (e) => { if (e.target === window && visible()) back('回到焦點'); }, true);
   window.addEventListener('visibilitychange', (e) => {
     if (visible()) return back('回前景');
-    tapAt = 0; hiddenAt = now(); markLeave(); armUnmute(HOLD); check('切到背景'); log('切到背景');
+    tapAt = 0; hiddenAt = now(); markLeave(); armUnmute(HOLD); check('切到背景'); videoOff('切到背景'); log('切到背景');
   }, true);
 
   // ---- 規則 2：背景曲終後，下一首已載入卻沒開播（iOS 擋掉 YouTube 在隱藏頁的有聲 play）→ 幫忙開 ----
@@ -323,6 +323,29 @@ CYT.play && (function () {
     if (t !== lastT) { if (stuckLogged) log('恢復走動 t=' + t.toFixed(2)); lastT = t; lastAt = n; stuckLogged = false; return; }
     if (!stuckLogged && n - lastAt > 400) { stuckLogged = true; log('⚠ 卡住（播放中但時間沒走）t=' + t.toFixed(2)); }
   }, 100);
+
+  // ---- 規則 4：離開時關掉影像軌，只留聲音 ----
+  // iOS 切回 Safari 時會清掉影像管線重建，第一張畫面出來前聲音跟著停 0.17～0.26 秒（沒裝腳本也一樣，實機量過）。
+  // 影像軌關著就沒有東西要重建：切回時聲音 0 停頓（實機量過）。代價：回來畫面是黑的；點播放器或前景換下一首才開回影像
+  // （開回那一下聲音會停約 0.26 秒，但那是使用者自己點的）。
+  const tracks = (v) => (v && v.videoTracks ? [...v.videoTracks] : []);
+  const away = () => !!(blurAt || hiddenAt) || !visible();
+  function videoOff(why) {
+    const ts = tracks(mainVideo()).filter((t) => t.selected);
+    if (!ts.length) return;
+    ts.forEach((t) => { t.selected = false; });
+    log('關影像（' + why + '）');
+  }
+  function videoOn(why) {
+    const ts = tracks(mainVideo());
+    if (!ts.length || ts.some((t) => t.selected)) return;
+    ts[0].selected = true;
+    log('開影像（' + why + '）');
+  }
+  function tapVideo(e) { const p = document.querySelector('#movie_player'); if (p && e.target instanceof Node && p.contains(e.target) && !away()) videoOn('點畫面'); }
+  // 換曲：新影片的影像軌預設是開的。人不在就關掉（不然下次切回又要重建），人在就確保開著
+  document.addEventListener('loadedmetadata', (e) => { if (isMain(e.target)) away() ? videoOff('背景換曲') : videoOn('換曲'); }, true);
+  document.addEventListener('playing', (e) => { if (isMain(e.target) && away()) videoOff('背景開播'); }, true);
 
   // ---- 量測切回那一下：聲音缺口＝牆鐘走的時間減媒體時間走的時間；畫面不用 requestVideoFrameCallback：它會讓 WebKit 改走解碼工作階段，切走時拆畫面層（量測本身會製造卡頓） ----
   let leaveMark = null; // 離開當下的 { wall, ct }；回來時算整段離開期間聲音少了多少
