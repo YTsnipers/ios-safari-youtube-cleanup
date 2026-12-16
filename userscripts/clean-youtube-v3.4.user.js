@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Clean YouTube
 // @namespace    https://github.com/YTsnipers
-// @version      3.3
+// @version      3.4
 // @description  Hide Shorts and the app banner; keep playing in background (with Vinegar) without pausing on switch-away/back; autoplay within ~1s of load
 // @match        https://m.youtube.com/*
 // @match        https://www.youtube.com/*
@@ -72,7 +72,7 @@ CYT.ui && (function () {
 CYT.play && (function () {
   'use strict';
   if (location.hostname !== 'm.youtube.com') return;
-  const VERSION = '3.3';
+  const VERSION = '3.4';
   const DEBUG = true; // 左下角顯示最近事件，手機測試用；確認正常後改 false
   // 冪等：同一頁只跑一份（例如舊版沒刪、或注入兩次）；第二份若再改寫 visibilityState 會讀到假值而失效
   if (window.__cytBg) return console.warn('[cyt] 已有 ' + window.__cytBg + ' 在跑，' + VERSION + ' 不啟動');
@@ -186,7 +186,7 @@ CYT.play && (function () {
     const id = leaveId;
     requestPlay(v, '續播（' + why + '）').then((r) => { if (id !== leaveId) return check('補檢'); if (r) resumed = true; else if (++fails >= MAX_KICKS) log('續播放棄（失敗 ' + MAX_KICKS + ' 次）'); });
   }
-  function back(why) { leaveId++; doUnmute('回來'); if (blurAt || hiddenAt) log(why); blurAt = hiddenAt = 0; lastPause = null; resumed = false; fails = 0; }
+  function back(why) { if (why === '回前景') measureReturn(); leaveId++; doUnmute('回來'); if (blurAt || hiddenAt) log(why); blurAt = hiddenAt = 0; lastPause = null; resumed = false; fails = 0; }
   document.addEventListener('pause', (e) => {
     const v = e.target;
     if (!isMain(v) || v.ended) return;
@@ -195,11 +195,11 @@ CYT.play && (function () {
     log('暫停（' + (p.sys ? '系統' : byTap() ? '點擊' : 'JS') + '）');
   }, true);
   // 捕獲階段會收到頁面內元素（搜尋框、按鈕）的 focus/blur，只算 window 本身的
-  window.addEventListener('blur', (e) => { if (e.target !== window) return; tapAt = 0; blurAt = now(); check('離焦'); log('離開焦點'); }, true);
+  window.addEventListener('blur', (e) => { if (e.target !== window) return; tapAt = 0; blurAt = now(); markLeave(); check('離焦'); log('離開焦點'); }, true);
   window.addEventListener('focus', (e) => { if (e.target === window && visible()) back('回到焦點'); }, true);
   window.addEventListener('visibilitychange', (e) => {
     if (visible()) return back('回前景');
-    tapAt = 0; hiddenAt = now(); armUnmute(HOLD); check('切到背景'); log('切到背景');
+    tapAt = 0; hiddenAt = now(); markLeave(); armUnmute(HOLD); check('切到背景'); log('切到背景');
   }, true);
 
   // ---- 規則 2：背景曲終後，下一首已載入卻沒開播（iOS 擋掉 YouTube 在隱藏頁的有聲 play）→ 幫忙開 ----
@@ -269,6 +269,7 @@ CYT.play && (function () {
     if (playCalls.has(v) || !v.paused) { log('免疫：來不及（已被 play 過）'); return Promise.resolve(false); }
     const st = v.style;
     if (v.autoplay) log('注意：影片原本就有 autoplay 屬性，已拿掉');
+    log('免疫：設定中 readyState=' + v.readyState + (v.currentSrc || v.src ? '' : ' 無來源'));
     v.autoplay = true;
     st.setProperty('visibility', 'hidden', 'important');
     st.setProperty('transform', 'translateX(-300vw)', 'important');
@@ -322,6 +323,26 @@ CYT.play && (function () {
     if (t !== lastT) { if (stuckLogged) log('恢復走動 t=' + t.toFixed(2)); lastT = t; lastAt = n; stuckLogged = false; return; }
     if (!stuckLogged && n - lastAt > 400) { stuckLogged = true; log('⚠ 卡住（播放中但時間沒走）t=' + t.toFixed(2)); }
   }, 100);
+
+  // ---- 量測切回那一下：聲音缺口＝牆鐘走的時間減媒體時間走的時間；畫面不用 requestVideoFrameCallback：它會讓 WebKit 改走解碼工作階段，切走時拆畫面層（量測本身會製造卡頓） ----
+  let leaveMark = null; // 離開當下的 { wall, ct }；回來時算整段離開期間聲音少了多少
+  function markLeave() { const v = mainVideo(); if (v && !v.paused && !leaveMark) leaveMark = { wall: performance.now(), ct: v.currentTime }; }
+  function measureReturn() {
+    const v = mainVideo(), m = leaveMark; leaveMark = null;
+    if (!v) return;
+    const t0 = performance.now(), ct0 = v.currentTime;
+    const bgGap = m && !v.paused ? Math.round((t0 - m.wall) - (ct0 - m.ct) * 1000) + 'ms' : '?';
+    let lastW = t0, lastCt = ct0, ctMoveAt = t0, freeze = 0, maxRaf = 0;
+    const raf = () => {
+      const n = performance.now(), ct = v.currentTime;
+      maxRaf = Math.max(maxRaf, n - lastW); lastW = n;
+      if (ct !== lastCt || v.paused) { freeze = Math.max(freeze, n - ctMoveAt); ctMoveAt = n; lastCt = ct; }
+      if (n - t0 < 3000) return requestAnimationFrame(raf);
+      freeze = Math.max(freeze, n - ctMoveAt);
+      log('回來量測：離開期間聲音缺口 ' + bgGap + '；回來 3 秒內 聲音停最久 ' + Math.round(freeze) + 'ms、主執行緒卡最久 ' + Math.round(maxRaf) + 'ms' + (v.paused ? '；目前暫停' : ''));
+    };
+    requestAnimationFrame(raf);
+  }
 
   // ---- 健康檢查：Vinegar 改版若打破前提，這裡會顯示 ----
   log('v' + VERSION + ' 啟動 ' + location.pathname);
