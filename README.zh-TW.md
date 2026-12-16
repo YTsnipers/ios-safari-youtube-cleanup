@@ -8,25 +8,44 @@
 
 | 目標 | 工具 | 狀態 |
 |---|---|---|
-| 隱藏 Shorts（首頁、搜尋、底部分頁） | 免費的 **Userscripts** App 跑 [`userscripts/clean-youtube-v2.16.user.js`](userscripts/clean-youtube-v2.16.user.js) | 手機實測有效 |
+| 隱藏 Shorts（首頁、搜尋、底部分頁） | 免費的 **Userscripts** App 跑 [`userscripts/clean-youtube-v2.17.user.js`](userscripts/clean-youtube-v2.17.user.js) | 手機實測有效 |
 | 隱藏首頁贊助商卡片 | 同一支腳本 | 手機實測有效（只看過一次） |
 | 搜尋結果不再一直轉圈 | 同一支腳本（v2.1 起修正） | Mac 重現、手機確認 |
-| 保留畫面的背景播放（切 App、鎖屏不停） | 同一支腳本 ＋ **Vinegar**（新版，不是 Classic；付費約 US$1.99，請以 App Store 為準） | v2.11 手機實測有效；v2.12 起切走不再卡一秒（Mac 模擬，手機未驗證）。切走／切回仍會短暫頓一下，原因在 iOS，腳本消不掉（見下方） |
+| 保留畫面的背景播放（切 App、鎖屏不停） | 同一支腳本 ＋ **Vinegar**（新版，不是 Classic；付費約 US$1.99，請以 App Store 為準） | v2.11 手機實測有效。v2.17 起聲音改走隱藏的 `<audio>`（音訊分流，見下方），切走／切回聲音不停（Mac 模擬 5 次切換 0 次停頓，手機未驗證） |
 | 專輯／合輯自動下一首（含背景） | Vinegar 設定開 **Autoplay Next Video**；腳本只在背景下一首沒開播時補按 | 手機實測有效 |
-| 重新整理後自己開始播 | 同一支腳本（v2.16）：靜音起播，YouTube 沒開播時再直接播一次；第一次點畫面開聲音。iOS 不准新頁面沒點過就有聲播放；低耗電模式下連靜音起播都要先點 | Mac 模擬通過，手機未驗證 |
+| 重新整理後自己開始播 | 同一支腳本（v2.16 起）：靜音起播，YouTube 沒開播時再直接播一次；第一次點畫面開聲音。iOS 不准新頁面沒點過就有聲播放；低耗電模式下連靜音起播都要先點 | Mac 模擬通過，手機未驗證 |
 | 去掉「Open in the YouTube app」橫幅 | **卸載（Offload）YouTube App**。腳本做不到 | 手機實測有效 |
 
 ### 安裝
 
 1. 從 App Store 安裝 **Userscripts**，到 設定 → App → Safari → 延伸功能 啟用並允許 `youtube.com`。
-2. 在 Userscripts App 選一個放在「**在我的 iPhone 上**」的資料夾（不要放 iCloud），把 `clean-youtube-v2.16.user.js` 放進去（AirDrop 或 Files），舊版刪掉（同時開兩份，第二份會自己停用）。
+2. 在 Userscripts App 選一個放在「**在我的 iPhone 上**」的資料夾（不要放 iCloud），把 `clean-youtube-v2.17.user.js` 放進去（AirDrop 或 Files），舊版刪掉（同時開兩份，第二份會自己停用）。
 3. 開 `m.youtube.com`。腳本生效時，底部的 **Shorts** 分頁會消失。
 4. 安裝 **Vinegar**，在 Safari 延伸功能只開 **Vinegar**（關掉 Vinegar Classic），設定開 **Autoplay Next Video**。
 5. 選用：卸載 YouTube App（設定 → 一般 → iPhone 儲存空間 → YouTube → 卸載 App），橫幅就不會出現。
 
+## 音訊分流（v2.17）怎麼運作
+
+iOS 把有畫面的 `<video>` 歸為「影片」類型：進背景就被暫停，回前景重建畫面時聲音也停。純聲音的 `<audio>` 不受這條限制（舊 Vinegar Classic 的「只播音訊」也是靠這個才不卡）。
+
+1. YouTube 把音訊資料塞進 MediaSource 的音訊 SourceBuffer。
+2. 腳本攔截這些呼叫，同一份資料照抄一份給隱藏的 `<audio>`。
+3. `<video>` 實際靜音只出畫面；YouTube 讀到的 `muted` 是腳本代管的值。
+4. `<audio>` 跟著影片播放、暫停、跳轉、倍速；鎖屏按鍵暫停 `<audio>` 時影片跟著停。
+5. 畫面和聲音差超過 0.3 秒，就把畫面跳到聲音的位置（3 秒最多一次）。
+
+日誌對照：
+
+| 日誌 | 意思 |
+|---|---|
+| `音訊分流：開 audio/...` | 分流啟動，聲音改走 `<audio>` |
+| `⚠ 音訊分流關閉：…（退回 <video> 出聲）` | 分流失敗，退回 v2.16 行為（會有頓挫）；同一頁失敗兩次就不再試 |
+| `⚠ 沒抓到音訊 SourceBuffer…` | YouTube 的 MediaSource 不在主頁面，分流沒開 |
+| `畫面落後Xms，對齊聲音`（或超前） | 畫面跳到聲音的位置 |
+| `聲音：… 失敗 NotAllowedError（等第一次點擊）` | iOS 擋了 `<audio>` 播放，點一下畫面就好 |
+
 ## 試過沒用的做法（不用再試）
 
-- 用腳本把切走／切回的頓挫壓到 0。iOS Safari 在 App 進背景時一定暫停有畫面的 `<video>`（只有子母畫面、AirPlay 例外），回前景時重建畫面圖層、等到第一張畫面前連聲音也停。腳本只能事後立刻補播。要零頓挫只能試系統的子母畫面：設定 → 一般 → 子母畫面 → 開「自動開始子母畫面」，影片先全螢幕播放再回主畫面（未實測）。
 - 用腳本刪 `<meta name="apple-itunes-app">`，即使在 `document-start`、DOMContentLoaded 之前注入也沒用。
 - `?noapp=1`、「請求桌面版網站」、無痕分頁。
 - 只擋 `visibilitychange` 事件。新版 Vinegar 用 YouTube 自己的播放器，它直接讀 `document.visibilityState`，發現背景就重設串流；要改寫 `visibilityState` getter 才有效（v2.11 起）。

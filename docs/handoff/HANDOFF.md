@@ -11,30 +11,18 @@ iPhone Safari m.youtube.com + Userscripts App + **新版 Vinegar**（非 Classic
 | 項目 | 狀態 |
 |---|---|
 | 背景播放、背景下一首 | v2.11 實機 OK |
-| 切桌面 1 秒暫停 | v2.12+ 系統一暫停立刻重播；Mac 模擬過，**實機未回報** |
-| 重構（單一規則 check()、單實例 guard、健康日誌） | v2.13~v2.15 完成，t215 23/23 |
-| 重新整理自動播放（規則 3） | **v2.15 實機失敗**：左下角顯示「⚠ 自動播放沒成功」 |
-| 手機上的檔 | `~/Downloads/clean-youtube-v2.15.user.js`（v2.11 已叫使用者刪） |
+| 重新整理自動播放（規則 3） | v2.16 實機 OK（使用者回報） |
+| 切走／切回零頓挫 | **v2.17 音訊分流**：聲音改走隱藏 `<audio>`（Audio 類型無背景限制），`<video>` 實際靜音只出畫面。Mac 模擬（含 iPhone 模式：刪掉 window.MediaSource 只留 ManagedMediaSource）6 次切換 0 停頓；**實機未驗證** |
+| 測試 | sim217 12/12（`IPHONE=1` 也 12/12）、t215 23/23、sim216 6/6 |
+| 審查 | GLM 5.3 Max／DeepSeek V4 Pro Max／agy deep 三份在 `docs/handoff/v217_review_*.md`，有效項已修（未修：DS4 換來源無聲窗＝新 SB 本來就沒資料；GLM 次要 AirPlay、Now Playing 長度） |
+| 手機上的檔 | `~/Downloads/clean-youtube-v2.17.user.js` |
 
-## 下一步（使用者指定順序）
-1. **叫 Devin Astra 6.3 修「⚠ 自動播放沒成功」**（使用者已授權付費）
-   ```bash
-   devin --model gpt-6-3-astra-high --permission-mode normal -p --prompt-file <prompt.md>
-   ```
-   - `-p` 模式 Devin 讀不了檔 → **code 要帶行號貼進 prompt**（範本：`docs/handoff/devin_prompt2.md`）
-   - macOS 沒有 `timeout` 指令，別加
-   - 用背景跑
-2. 修法套進 `userscripts/clean-youtube-v2.16.user.js`（已建，目前＝v2.15 只改版號，未 commit）
-3. 跑測試：`tools/repro/t215.mjs`（23 項）、`tools/repro/autoplay_probe.mjs`（env BLOCK=2500 TAP=1）、`tools/repro/ytbg.mjs`（真播放器背景）
-4. **叫 agy neon 審查抓錯**（40 分鐘寬限，背景跑，結果原文貼）
-   ```bash
-   bash ~/.claude/skills/gemini-review/review.sh --base fc08cf0 --deep
-   ```
-5. 放 `~/Downloads/clean-youtube-v2.16.user.js`、提醒刪 v2.15、README 版本號改 v2.16、commit（**push 要先問**）
-
-另：v2.15 的 Gemini 驗收審查已完成，結果在 `docs/handoff/gemini_v215_review.md`（needs-attention，2 項），**v2.16 一併修**：
-- HIGH：autoMutedV 延到 3 秒後才設 → 起播後 3 秒內點擊開不了聲音且 touched 永久鎖死；playVideo 失敗時 mute() 沒還原
-- MEDIUM：check() 的 .then 沒檢查 back() 是否已發生 → 快速切回時 resumed 被設 true，鎖死下次背景續播；check() 少 inflight.has(v) 守衛 → fails 重複計數（建議加 leaveId 世代計數器）
+## 下一步
+1. 等使用者實機回報。看日誌判斷：
+   - 沒有「音訊分流：開」＋有「⚠ 沒抓到音訊 SourceBuffer」→ YouTube 的 MSE 在 Worker，要另想辦法
+   - 「⚠ 音訊分流關閉：…」→ 看原因（`<audio> 錯誤`＝ManagedMediaSource 不給接 `<audio>`：改用隱藏 `<video>` 只餵音訊當載體）
+   - 「聲音：… 失敗」→ 手勢解鎖問題
+2. 實機若仍卡：先確認卡的是聲音還是畫面（畫面卡＝iOS 重建圖層，預期內；聲音卡才是分流沒生效）
 
 ## 自動播放失敗：已知事實與假設
 - 規則 3 程式碼（v2.15 約 206–218 行）：/watch 頁 3 秒後若沒在播 → `mp.mute(); mp.playVideo()`，再 3 秒檢查，仍 paused／沒 video → 印「⚠ 自動播放沒成功（paused|no video）」

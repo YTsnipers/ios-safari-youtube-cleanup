@@ -174,9 +174,13 @@
   const realMuted = (el, m) => (m === undefined ? mutedDesc.get.call(el) : mutedDesc.set.call(el, m));
   const origPlay = HTMLMediaElement.prototype.play;
   const msUrl = new WeakMap(); // MediaSource → blob 網址，用來找它接在哪個 <video>
+  // iPhone 只有 ManagedMediaSource（沒有 window.MediaSource／SourceBuffer）：攔截掛在真正擁有方法的父原型上，兩種都吃得到
+  const protoOf = (C, k) => { for (let o = C && C.prototype; o; o = Object.getPrototypeOf(o)) if (Object.getOwnPropertyDescriptor(o, k)) return o; return null; };
+  const MSC = window.MediaSource || window.ManagedMediaSource, SBC = window.SourceBuffer || window.ManagedSourceBuffer;
+  const MSP = protoOf(MSC, 'addSourceBuffer');
   const origURL = URL.createObjectURL;
-  URL.createObjectURL = function (o) { const u = origURL.apply(this, arguments); if (o instanceof MediaSource) msUrl.set(o, u); return u; };
-  let tee = null, vMuted = false, auOp = 0, auUnlocked = false, teeFails = 0, seekTo = -1, lastSeek = 0, lead = 0, teeSeen = false;
+  if (MSP) URL.createObjectURL = function (o) { const u = origURL.apply(this, arguments); if (MSP.isPrototypeOf(o)) msUrl.set(o, u); return u; };
+  let tee = null, vMuted = false, auOp = 0, auUnlocked = false, teeFails = 0, seekTo = -1, lastSeek = 0, lead = 0, teeSeen = false, unmuteLater = null;
   const teeOf = new WeakMap(); // YouTube 的音訊 SourceBuffer → tee
   const split = (v) => !!tee && v === tee.v && (v.src === tee.url || v.srcObject === tee.src);
   let auPauses = 0; // 腳本自己暫停 <audio> 的次數：對應的 pause 事件不算鎖屏按的
@@ -186,6 +190,7 @@
     const v = tee && tee.v;
     if (!v || !split(v) || !au.paused) return;
     if (Math.abs(au.currentTime - v.currentTime) > 0.1) au.currentTime = v.currentTime;
+    if (au.playbackRate !== v.playbackRate) au.playbackRate = v.playbackRate; // load() 會把倍速重設成 1
     auOp = now();
     const hid = !visible(); // 隱藏中從暫停有聲起播要手勢：先靜音起播再還原
     if (hid) realMuted(au, true);
@@ -195,8 +200,9 @@
     const t = tee;
     if (!t) return;
     tee = null;
-    auPause(); au.removeAttribute('src'); au.load();
-    if (t.v) realMuted(t.v, vMuted);
+    auPause(); au.removeAttribute('src'); au.load(); auPauses = 0; // load() 會取消還沒派發的 pause 事件
+    // 隱藏中沒手勢把在播的 <video> 改成有聲，iOS 會暫停它：先維持靜音，回前景再開聲
+    if (t.v) { if (visible() || vMuted) realMuted(t.v, vMuted); else unmuteLater = t.v; }
     if (fail) { teeFails++; log('⚠ 音訊分流關閉：' + why + '（退回 <video> 出聲）'); }
   }
   function pump(t) {
@@ -214,12 +220,7 @@
     }
   }
   const SB = {}, SBP = {};
-  const origAdd = MediaSource.prototype.addSourceBuffer;
-  MediaSource.prototype.addSourceBuffer = function (mime) {
-    const sb = origAdd.apply(this, arguments);
-    try { if (/^audio\//i.test(mime) && teeFails < 2) startTee(this, sb, mime); } catch (e) { teeEnd('建立失敗 ' + e.name, true); }
-    return sb;
-  };
+  const origAdd = MSP ? MSP.addSourceBuffer : null;
   function startTee(src, sb, mime) {
     const url = msUrl.get(src);
     const v = [...document.querySelectorAll('video')].find((x) => (url && x.src === url) || x.srcObject === src);
@@ -235,42 +236,61 @@
       if (tee !== t) return;
       try { t.msb = origAdd.call(ms, mime); } catch (e) { return teeEnd('音訊緩衝 ' + e.name, true); }
       t.msb.addEventListener('updateend', () => pump(t));
-      t.msb.addEventListener('error', () => teeEnd('音訊解碼錯誤', true));
+      t.msb.addEventListener('error', () => { if (tee === t) teeEnd('音訊解碼錯誤', true); });
       pump(t);
     }, { once: true });
     auPause();
     if (!au.isConnected) (document.body || document.documentElement).appendChild(au);
     auOp = now();
-    au.src = origURL.call(URL, ms);
+    au.src = origURL.call(URL, ms); auPauses = 0;
     realMuted(au, vMuted);
     log('音訊分流：開 ' + mime.split(';')[0]);
     if (!v.paused) auPlay('換來源');
   }
   const enqueue = (sb, item) => { const t = teeOf.get(sb); if (t && tee === t) { t.q.push(item); pump(t); } };
   const copy = (d) => (ArrayBuffer.isView(d) ? new Uint8Array(d.buffer, d.byteOffset, d.byteLength) : new Uint8Array(d)).slice();
-  ['appendBuffer', 'remove', 'abort', 'changeType'].forEach((k) => {
-    const f = SB[k] = SourceBuffer.prototype[k];
-    if (!f) return;
-    SourceBuffer.prototype[k] = function (a, b) {
-      const r = f.apply(this, arguments); // 原本的先跑：丟例外（例如滿了）就不照抄
-      if (teeOf.has(this)) enqueue(this, k === 'appendBuffer' ? ['append', copy(a)] : [k, a, b]);
-      return r;
+  const SBO = protoOf(SBC, 'appendBuffer'), MEO = protoOf(MSC, 'endOfStream');
+  if (MSP && SBO && MEO) { // 沒有 MSE 就整段不裝，其他規則照常
+    MSP.addSourceBuffer = function (mime) {
+      const sb = origAdd.apply(this, arguments);
+      try { if (/^audio\//i.test(mime) && teeFails < 2) startTee(this, sb, mime); } catch (e) { teeEnd('建立失敗 ' + e.name, true); }
+      return sb;
     };
-  });
-  ['timestampOffset', 'appendWindowStart', 'appendWindowEnd'].forEach((k) => {
-    const d = SBP[k] = Object.getOwnPropertyDescriptor(SourceBuffer.prototype, k);
-    Object.defineProperty(SourceBuffer.prototype, k, { configurable: true, get: d.get, set(x) { d.set.call(this, x); if (teeOf.has(this)) enqueue(this, [k, x]); } });
-  });
-  const origEos = MediaSource.prototype.endOfStream;
-  MediaSource.prototype.endOfStream = function () { const r = origEos.apply(this, arguments); if (tee && tee.src === this) enqueue([...this.sourceBuffers].find((b) => teeOf.get(b) === tee), ['eos']); return r; };
+    ['appendBuffer', 'remove', 'abort', 'changeType'].forEach((k) => {
+      const o = protoOf(SBC, k);
+      if (!o) return;
+      const f = SB[k] = o[k];
+      o[k] = function (a, b) {
+        const r = f.apply(this, arguments); // 原本的先跑：丟例外（例如滿了）就不照抄
+        if (teeOf.has(this)) enqueue(this, k === 'appendBuffer' ? ['append', copy(a)] : [k, a, b]);
+        return r;
+      };
+    });
+    ['timestampOffset', 'appendWindowStart', 'appendWindowEnd'].forEach((k) => {
+      const o = protoOf(SBC, k), d = o && Object.getOwnPropertyDescriptor(o, k);
+      if (!d || !d.set) return;
+      SBP[k] = d;
+      Object.defineProperty(o, k, { configurable: true, get: d.get, set(x) { d.set.call(this, x); if (teeOf.has(this)) enqueue(this, [k, x]); } });
+    });
+    const origEos = MEO.endOfStream;
+    MEO.endOfStream = function () { const r = origEos.apply(this, arguments); if (tee && tee.src === this) enqueue([...this.sourceBuffers].find((b) => teeOf.get(b) === tee), ['eos']); return r; };
+  }
   // YouTube 看到的 muted 是虛擬值；實際 <video> 一直靜音、<audio> 跟著虛擬值
   Object.defineProperty(HTMLMediaElement.prototype, 'muted', { configurable: true,
     get() { return split(this) ? vMuted : realMuted(this); },
-    set(m) { if (!split(this)) return realMuted(this, m); vMuted = !!m; auMute(vMuted); this.dispatchEvent(new Event('volumechange')); } });
+    set(m) { if (!split(this)) return realMuted(this, m); vMuted = !!m; auMute(vMuted); this.dispatchEvent(new Event('volumechange', { bubbles: true })); } });
   // <video> 的狀態帶著 <audio> 走：播／暫停（切走的系統暫停除外）／跳轉／倍速／結束
   const leaving = () => !visible() || now() - Math.max(blurAt, hiddenAt) < LEAVE_WINDOW;
   document.addEventListener('playing', (e) => { if (split(e.target)) auPlay('跟著畫面播'); }, true);
-  document.addEventListener('pause', (e) => { const v = e.target; if (split(v) && !(bySystem(v) && leaving())) auPause(); }, true);
+  // 系統暫停可能比 blur／visibilitychange 先到：等 0.5 秒，還在前景、畫面還停著才算真的暫停（原生全螢幕的暫停鍵立刻算）
+  document.addEventListener('pause', (e) => {
+    const v = e.target;
+    if (!split(v)) return;
+    if (!bySystem(v) || v.webkitDisplayingFullscreen) return auPause();
+    if (!leaving()) setTimeout(() => { if (split(v) && v.paused && !leaving()) auPause(); }, 500);
+  }, true);
+  // 原生全螢幕播放器的靜音鍵直接改 <video>：改回實際靜音，把設定轉給 <audio>（不然兩個一起出聲）
+  document.addEventListener('volumechange', (e) => { const v = e.target; if (split(v) && !realMuted(v)) { realMuted(v, true); vMuted = false; auMute(false); } }, true);
   document.addEventListener('ended', (e) => { if (split(e.target)) auPause(); }, true);
   document.addEventListener('seeking', (e) => { const v = e.target; if (!split(v)) return; if (Math.abs(v.currentTime - seekTo) < 0.05) { seekTo = -1; return; } au.currentTime = v.currentTime; }, true);
   document.addEventListener('ratechange', (e) => { const v = e.target; if (split(v)) au.playbackRate = v.playbackRate; }, true);
@@ -279,21 +299,27 @@
   au.addEventListener('pause', () => { if (auPauses > 0) return auPauses--; const v = tee && tee.v; if (v && split(v) && !v.paused && !au.ended) v.pause(); });
   au.addEventListener('play', () => { const v = tee && tee.v; if (now() - auOp > 500 && v && split(v) && v.paused) requestPlay(v, '跟著聲音播'); });
   au.addEventListener('encrypted', () => teeEnd('加密音訊', true));
+  au.addEventListener('error', () => { if (tee) teeEnd('<audio> 錯誤 ' + (au.error ? au.error.code : ''), true); });
+  au.addEventListener('playing', () => { if (tee) teeFails = 0; }); // 只記連續失敗
   // 對時：只動 <video>（實際靜音），聲音不跳。差超過 0.3 秒才把畫面跳到聲音的位置，3 秒內不重跳。
   // 跳轉要時間解碼，落地時聲音已往前走：lead 從實測學（跳完 1 秒後還落後多少就加多少）。
   // 聲音 3 秒沒前進就退回舊做法
-  let lastAt = -1, stuck = 0, measured = true;
+  // 只有「畫面在走、聲音不走」才算分流壞掉（兩邊一起停是網路，不怪分流）；背景也照看，因為背景正是要靠 <audio> 的時候
+  const inBuf = (v, x) => { for (let i = 0; i < v.buffered.length; i++) if (x >= v.buffered.start(i) && x < v.buffered.end(i) - 0.5) return true; return false; };
+  let lastAt = -1, lastVt = -1, stuck = 0, measured = true;
   setInterval(() => {
+    if (unmuteLater && visible()) { if (!split(unmuteLater)) realMuted(unmuteLater, vMuted); unmuteLater = null; }
     const v = tee && tee.v;
-    if (!v || !split(v) || v.paused || v.seeking || !visible()) { stuck = 0; return; }
+    if (!v || !split(v) || v.paused || v.ended || v.seeking) { stuck = 0; lastVt = -1; return; }
     if (au.paused && auUnlocked) auPlay('補播');
-    stuck = auUnlocked && (au.paused || au.currentTime === lastAt) ? stuck + 1 : 0;
-    lastAt = au.currentTime;
+    const vMoved = lastVt >= 0 && v.currentTime !== lastVt;
+    stuck = auUnlocked && vMoved && !au.seeking && (au.paused || au.currentTime === lastAt) ? stuck + 1 : 0;
+    lastAt = au.currentTime; lastVt = v.currentTime;
     if (stuck >= 6) return teeEnd('聲音 3 秒沒前進', true);
-    if (au.paused || au.seeking) return;
+    if (au.paused || au.seeking || !visible()) return;
     const d = v.currentTime - au.currentTime; // 正：畫面超前
     if (lastSeek && now() - lastSeek >= 1000 && !measured) { measured = true; lead = Math.max(0, Math.min(1, lead - d)); log('畫面跳完差 ' + Math.round(d * 1000) + 'ms，提前量 ' + Math.round(lead * 1000) + 'ms'); }
-    if (Math.abs(d) > 0.3 && now() - lastSeek > 3000) { lastSeek = now(); measured = false; seekTo = v.currentTime = au.currentTime + lead; log('畫面' + (d < 0 ? '落後' : '超前') + Math.round(Math.abs(d) * 1000) + 'ms，對齊聲音'); }
+    if (Math.abs(d) > 0.3 && now() - lastSeek > 3000 && inBuf(v, au.currentTime + lead)) { lastSeek = now(); measured = false; seekTo = v.currentTime = au.currentTime + lead; log('畫面' + (d < 0 ? '落後' : '超前') + Math.round(Math.abs(d) * 1000) + 'ms，對齊聲音'); }
   }, 500);
   // 診斷：主影片是 blob（MSE）在播，卻一直沒抓到音訊 SourceBuffer
   document.addEventListener('playing', (e) => { const v = e.target; if (teeSeen || !isMain(v) || !(v.currentSrc || '').startsWith('blob:')) return; teeSeen = true; setTimeout(() => { if (!tee) log('⚠ 沒抓到音訊 SourceBuffer（MediaSource 可能建在 Worker）：分流沒開'); }, 3000); }, true);
@@ -301,7 +327,7 @@
   window.addEventListener('click', (e) => {
     if (!e.isTrusted) return;
     const v = tee && tee.v;
-    if (v && split(v) && !v.paused) { auUnlocked = true; return auPlay('點擊'); }
+    if (v && split(v) && !v.paused) { auUnlocked = true; origPlay.call(v).catch(() => {}); return auPlay('點擊'); } // <video> 也在手勢內 play 一次：之後退回時取消靜音 iOS 才不擋
     if (auUnlocked) return;
     auUnlocked = true; auOp = now();
     origPlay.call(au).catch(() => {}); auPause();
