@@ -1,0 +1,171 @@
+// 自動化驗收：在接線 iPhone 的 Safari（m.youtube.com/watch 分頁）上，照真人操作跑完整份清單，印出每項 PASS/FAIL。
+// 需先跑 ios_webkit_debug_proxy、Safari 停在一支 YouTube 影片頁。用法：node accept.mjs [項目編號，逗號分隔；預設全跑]
+// 每版交付前必須全過。新增的驗收條件加在 CHECKS 裡，不刪舊的。
+import { execFileSync } from 'node:child_process';
+import { dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const DIR = dirname(fileURLToPath(import.meta.url));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function ev(expr, gesture = false) {
+  for (let i = 0; i < 3; i++) {
+    try {
+      const out = execFileSync('node', ['ev.mjs', expr, 'watch'], { cwd: DIR, env: { ...process.env, GESTURE: gesture ? '1' : '' }, encoding: 'utf8', timeout: 25000, stdio: ['ignore', 'pipe', 'pipe'] });
+      return out.trim().split('\n').pop();
+    } catch (e) { // 逾時：第二次失敗就重開 ios_webkit_debug_proxy（它常卡住，重開就好）
+      if (i === 1) { try { execFileSync('sh', ['-c', 'pkill ios_webkit_debug_proxy; sleep 1; (nohup ios_webkit_debug_proxy >/tmp/iwdp.log 2>&1 &); sleep 6']); } catch (e2) { /* 照樣重試 */ } }
+    }
+  }
+  throw new Error('ev 連不上手機');
+}
+const evj = (expr, g) => JSON.parse(ev('JSON.stringify(' + expr + ')', g));
+const sw = (bundle) => execFileSync('uvx', ['--python', '3.13', 'pymobiledevice3', 'developer', 'dvt', 'launch', '--no-kill-existing', bundle], { stdio: 'ignore', timeout: 40000 });
+const leave = () => sw('com.apple.Preferences');
+const back = () => sw('com.apple.mobilesafari');
+
+// 頁面內的共用小工具（每次 ev 前注入，冪等）
+const LIB = `(window.__acc=window.__acc||{
+  v(){return document.querySelector('#movie_player video:not([data-mirror])')},
+  P(){return document.querySelector('#movie_player')},
+  now(){const d=new Date();return d.toTimeString().slice(0,8)+'.'+String(d.getMilliseconds()).padStart(3,'0')},
+  since(t){return ((window.__cyt&&__cyt.lines)||[]).filter(l=>l.slice(0,12)>=t)},
+  pic(){const m=window.__cytMirror,v=this.v();if(!m||!m.isConnected)return {ok:false,why:'沒有影像元素'};
+    const c=document.createElement('canvas');c.width=32;c.height=18;const x=c.getContext('2d');x.drawImage(m,0,0,32,18);
+    const d=x.getImageData(0,0,32,18).data;let s=0;for(let i=0;i<d.length;i+=4)s+=d[i]+d[i+1]+d[i+2];
+    const avg=Math.round(s/(d.length/4)),drift=+(m.currentTime-v.currentTime).toFixed(2);
+    const r=m.getBoundingClientRect(),rv=v.getBoundingClientRect();
+    return {ok:m.readyState>=2&&avg>8&&Math.abs(drift)<0.5&&(v.paused||!m.paused)&&Math.abs(r.width-rv.width)<2,avg,drift,mrs:m.readyState,mp:m.paused,w:Math.round(r.width)}},
+  unmute(){const v=this.v(),f=document.createElement('iframe');f.style.display='none';document.body.appendChild(f);
+    Object.getOwnPropertyDescriptor(f.contentWindow.HTMLMediaElement.prototype,'muted').set.call(v,false);f.remove();return !v.muted},
+}, window.__acc)`;
+const A = (body) => evj(`(()=>{const a=${LIB};return ${body}})()`);
+const Ag = (body) => evj(`(()=>{const a=${LIB};return ${body}})()`, true);
+const num = (re, lines) => lines.map((l) => (l.match(re) || [])[1]).filter((x) => x !== undefined).map(Number);
+
+// 只在 Safari 裡驗收：每項跑完都查一次。離開 m.youtube.com/watch、Safari 跑到背景（App Store、YouTube App）、
+// 或測試中有人碰手機（真的觸控事件）→ 記一筆 FAIL，整輪結果作廢。
+const GUARD = `(()=>{if(window.__accT===undefined){window.__accT=0;addEventListener('touchstart',e=>{if(e.isTrusted)window.__accT++},{capture:true,passive:true})}
+  return {host:location.host,path:location.pathname,vis:document.visibilityState,touch:window.__accT,itunes:!!document.querySelector('meta[name="apple-itunes-app"]')}})()`;
+// 相關影片縮圖才可以點；YouTube 的「在 App 開啟」按鈕也是 /watch?v= 連結，點到會跳 App Store（曾經發生）
+const SAFE_LINK = `x=>x.matches('ytm-media-item a.media-item-thumbnail-container[href*="/watch?v="]')&&!x.closest('#movie_player,ytm-button-renderer,[class*="open-app"],[class*="app-promo"]')&&!/itunes|apps\\.apple|intent:|vnd\\.youtube/.test(x.href)`;
+const results = [];
+function record(id, name, pass, detail) { results.push({ id, name, pass, detail }); console.log(`${pass ? 'PASS' : 'FAIL'}  ${id}. ${name}  ${detail}`); }
+
+async function ensurePlaying() {
+  const s = A(`{p:a.v().paused,m:a.v().muted}`);
+  if (s.m) Ag(`a.unmute()`);
+  if (s.p) { Ag(`a.P().playVideo(),1`); await sleep(1500); }
+}
+
+const CHECKS = {
+  // 1. 重新整理後自動播放
+  async 1() {
+    ev(`sessionStorage.removeItem('cyt-log'); setTimeout(()=>location.reload(),100), 'r'`);
+    await sleep(9000);
+    const lines = A(`a.since('00')`);
+    const ms = num(/已在播.*載入後 (\d+)ms/, lines)[0];
+    record(1, '重新整理後自動播放 ≤ 2000ms', ms !== undefined && ms <= 2000, `載入後 ${ms ?? '沒開播'}ms`);
+    Ag(`a.unmute()`);
+  },
+  // 2. 點新影片 → 開始播放（時間開始走）≤ 300ms，畫面跟上
+  async 2() {
+    await ensurePlaying();
+    const times = [], pics = [];
+    for (let i = 0; i < 3; i++) {
+      const r = Ag(`(()=>{const cur=new URLSearchParams(location.search).get('v');
+        const l=[...document.querySelectorAll('a[href*="/watch?v="]')].filter(${SAFE_LINK}).find(x=>{const h=new URL(x.href,location.href);return h.searchParams.get('v')!==cur&&x.offsetParent});
+        if(!l)return {err:'找不到相關影片連結'};
+        window.__nv=null;const v0=a.v(),t0=performance.now();let seen=false;
+        const tick=()=>{const n=performance.now()-t0,v=a.v(),id=new URLSearchParams(location.search).get('v');
+          if(id!==cur&&v&&!v.paused&&v.currentTime>0.05&&v.currentTime<30){window.__nv={ms:Math.round(n)};return}
+          if(n>15000){window.__nv={ms:-1,ct:v&&v.currentTime,p:v&&v.paused};return}requestAnimationFrame(tick)};
+        l.click();requestAnimationFrame(tick);return {go:1}})()`);
+      if (r.err) { record(2, '點新影片開始播放 ≤ 300ms', false, r.err); return; }
+      let nv = null;
+      for (let k = 0; k < 20 && !nv; k++) { await sleep(1000); nv = A(`window.__nv`); }
+      times.push(nv ? nv.ms : -1);
+      await sleep(1500);
+      pics.push(A(`a.pic()`));
+    }
+    const ok = times.every((t) => t >= 0 && t <= 300);
+    record(2, '點新影片開始播放 ≤ 300ms（3 次）', ok, `耗時 ${times.join('/')}ms`);
+    record('2b', '點新影片後畫面跟上', pics.every((p) => p.ok), pics.map((p) => `亮度${p.avg}差${p.drift}`).join(' / '));
+  },
+  // 3. 切桌面／切回：聲音不斷、第一次離開不暫停、切回 0.5 秒內畫面在動
+  async 3() {
+    await ensurePlaying();
+    const t = A(`a.now()`);
+    const pics = [];
+    for (const away of [1000, 3000, 1000, 3000, 800, 2000]) {
+      leave(); await sleep(away); back(); await sleep(500);
+      let p = A(`a.pic()`);
+      if (!p.ok) { await sleep(1000); const p2 = A(`a.pic()`); p = { ...p2, late: true, first: p }; }
+      pics.push(p);
+      await sleep(p.late ? 2500 : 3500);
+    }
+    const lines = A(`a.since(${JSON.stringify(t)})`);
+    const gaps = num(/聲音缺口 (-?\d+)ms/, lines), stalls = num(/回來 3 秒內 聲音停最久 (\d+)ms/, lines);
+    const paused = lines.filter((l) => /暫停（系統）/.test(l));
+    record(3, '離開期間聲音缺口 ≤ 50ms（6 輪）', gaps.length === 6 && gaps.every((g) => Math.abs(g) <= 50), `缺口 ${gaps.join('/')}ms`);
+    record('3b', '切回時聲音停 ≤ 100ms', stalls.length === 6 && stalls.every((s) => s <= 100), `停 ${stalls.join('/')}ms`);
+    record('3c', '離開時沒有被系統暫停', paused.length === 0, paused.length ? paused.join(' | ') : '無');
+    record('3d', '切回 1.5 秒內畫面在動、跟聲音同步（0.5 秒先看一次）', pics.every((p) => p.ok), pics.map((p) => (p.ok ? (p.late ? `✓(1.5s，0.5s 時亮${p.first.avg})` : '✓') : `✗(${p.why || `rs${p.mrs} 亮${p.avg} 差${p.drift}`})`)).join(' '));
+  },
+  // 4. 手指拖時間軸（連續跳轉再放開）：停在放開的位置、不重建播放器、畫面跟上
+  async 4() {
+    await ensurePlaying();
+    const out = [];
+    for (const dir of [1, -1, 1]) {
+      const t = A(`a.now()`);
+      const r = A(`(()=>{const v=a.v(),P=a.P(),d=v.duration,c=v.currentTime;
+        const fin=Math.max(5,Math.min(d-30,c+${dir}*60));const steps=[0.2,0.4,0.6,0.8,1].map(f=>c+(fin-c)*f);
+        steps.forEach((s,i)=>setTimeout(()=>P.seekTo(s,i===steps.length-1),i*80));return {fin}})()`);
+      await sleep(4000);
+      const s = A(`{ct:a.v().currentTime,pic:a.pic(),bad:a.since(${JSON.stringify(t)}).filter(l=>/影像元素出錯|emptied|整頁卸載/.test(l))}`);
+      const ok = s.ct >= r.fin - 0.5 && s.ct <= r.fin + 6 && s.pic.ok && !s.bad.length;
+      out.push({ ok, txt: `目標${r.fin.toFixed(0)}→${s.ct.toFixed(1)}${s.bad.length ? ' ' + s.bad.join('|') : ''}${s.pic.ok ? '' : ' 畫面✗'}` });
+    }
+    record(4, '拖時間軸停在放開處、畫面跟上（3 次）', out.every((o) => o.ok), out.map((o) => o.txt).join(' / '));
+  },
+  // 5. 暫停後切換：回來仍暫停
+  async 5() {
+    await ensurePlaying();
+    A(`a.P().pauseVideo(),1`); await sleep(1200);
+    leave(); await sleep(2000); back(); await sleep(2500);
+    const s = A(`{p:a.v().paused,mp:window.__cytMirror&&window.__cytMirror.paused}`);
+    record(5, '暫停後切換回來仍暫停', s.p === true, `主${s.p ? '暫停' : '在播'} 畫面${s.mp ? '暫停' : '在播'}`);
+    A(`a.P().playVideo(),1`); await sleep(1500);
+  },
+  // 6. 播完自動下一首（前景）：換到新影片、在播、畫面跟上
+  async 6() {
+    // 規格：專輯／合輯（Mix）自動下一首；單支影片片尾只有重播鍵，YouTube 本來就不接。用之前實測過的音樂 Mix 測
+    const mix = process.env.MIX || 'https://m.youtube.com/watch?v=PZGwZwGQTlk&list=RD0ZUo_HhB564';
+    ev(`location.href=${JSON.stringify(mix)},1`); await sleep(7000);
+    await ensurePlaying();
+    const id0 = A(`new URLSearchParams(location.search).get('v')`);
+    A(`a.P().seekTo(a.v().duration-3,true),1`);
+    await sleep(11000);
+    const s = A(`{id:new URLSearchParams(location.search).get('v'),p:a.v().paused,ct:a.v().currentTime,pic:a.pic()}`);
+    record(6, '播完自動下一首、畫面跟上', s.id !== id0 && !s.p && s.pic.ok, `換曲${s.id !== id0 ? '✓' : '✗'} ${s.p ? '暫停' : '在播'} t=${s.ct.toFixed(1)} 亮${s.pic.avg} 差${s.pic.drift}`);
+  },
+};
+
+const only = process.argv[2] ? process.argv[2].split(',') : Object.keys(CHECKS);
+function guard(after) {
+  const g = evj(GUARD);
+  const out = g.host !== 'm.youtube.com' || g.path !== '/watch' || g.vis !== 'visible';
+  if (out) record('S', `只在 Safari 的 m.youtube.com/watch（${after} 後）`, false, `${g.host}${g.path} ${g.vis}`);
+  if (g.touch) record('T', `測試中沒人碰手機（${after} 後）`, false, `觸控 ${g.touch} 次：結果作廢`);
+  if (g.itunes) record('S2', `頁面沒有「開 App」橫幅（${after} 後）`, false, 'apple-itunes-app meta 還在');
+  return !out;
+}
+back(); await sleep(1500); // 前提：Safari 在前景（螢幕關掉或其他 App 在前面時先叫回來）
+
+guard('開始');
+for (const k of only) {
+  try { await CHECKS[k](); } catch (e) { record(k, '執行失敗', false, String(e.message || e).slice(0, 200)); }
+  try { if (!guard(`第 ${k} 項`)) break; } catch (e) { record('S', '查 Safari 狀態失敗', false, String(e.message || e).slice(0, 200)); break; }
+}
+const fail = results.filter((r) => !r.pass);
+console.log(`\n${results.length - fail.length}/${results.length} 通過`);
+process.exit(fail.length ? 1 : 0);
