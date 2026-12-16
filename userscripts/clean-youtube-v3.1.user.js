@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Clean YouTube
 // @namespace    https://github.com/YTsnipers
-// @version      3.0
+// @version      3.1
 // @description  Hide Shorts and the app banner; keep playing with picture in background (with Vinegar); autoplay on reload; optional audio split for zero hitch
 // @match        https://m.youtube.com/*
 // @match        https://www.youtube.com/*
@@ -12,9 +12,11 @@
 // ===== 開關：出問題時把懷疑的模組改成 false，存檔後重新整理 =====
 //   ui    ：隱藏 Shorts、贊助商卡片、修搜尋轉圈
 //   play  ：背景續播、背景下一首補播、重新整理自動播放、左下角日誌
-//   audio ：聲音分流（實驗）：切走／切回聲音不停；false＝回到 v2.16 行為（切走頓挫一次）
+//   audio ：聲音分流（實驗，預設關）：v3.0 實機失敗。WebKit 規定頁面隱藏時「靜音的」影片會被暫停
+//           （MediaElementSession：Suspending silent playback after page visibility: hidden），分流正好讓 <video> 靜音；
+//           實機上原生 muted 也設不進去、<audio> 被反覆暫停（一直補播）。不要打開，除非在研究它
 { // 區塊包住：CYT 不外洩成全域
-const CYT = { ui: true, play: true, audio: true };
+const CYT = { ui: true, play: true, audio: false };
 
 // ===== 模組 1：介面清理 =====
 CYT.ui && (function () {
@@ -68,7 +70,7 @@ CYT.ui && (function () {
 CYT.play && (function () {
   'use strict';
   if (location.hostname !== 'm.youtube.com') return;
-  const VERSION = '3.0';
+  const VERSION = '3.1';
   const DEBUG = true; // 左下角顯示最近事件，手機測試用；確認正常後改 false
   // 冪等：同一頁只跑一份（例如舊版沒刪、或注入兩次）；第二份若再改寫 visibilityState 會讀到假值而失效
   if (window.__cytBg) return console.warn('[cyt] 已有 ' + window.__cytBg + ' 在跑，' + VERSION + ' 不啟動');
@@ -280,7 +282,7 @@ CYT.play && (function () {
 CYT.audio && (function () {
   'use strict';
   if (location.hostname !== 'm.youtube.com' || window.__cytAudio) return;
-  const VERSION = '3.0';
+  const VERSION = '3.1';
   const now = () => Date.now();
   const log = (m) => (window.__cytLog ? window.__cytLog('［聲］' + m) : console.log('[cyt-audio] ' + m));
   const visDesc = Object.getOwnPropertyDescriptor(Document.prototype, 'visibilityState');
