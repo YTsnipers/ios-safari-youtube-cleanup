@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Clean YouTube
 // @namespace    https://github.com/YTsnipers
-// @version      3.12
+// @version      3.13
 // @description  Hide Shorts and the app banner; keep playing in background (with Vinegar) without pausing on switch-away/back; autoplay within ~1s of load
 // @match        https://m.youtube.com/*
 // @match        https://www.youtube.com/*
@@ -71,7 +71,7 @@ CYT.ui && (function () {
 CYT.play && (function () {
   'use strict';
   if (location.hostname !== 'm.youtube.com') return;
-  const VERSION = '3.12';
+  const VERSION = '3.13';
   // 冪等：同一頁只跑一份（例如舊版沒刪、或注入兩次）；第二份若再改寫 visibilityState 會讀到假值而失效
   if (window.__cytBg) return console.warn('[cyt] 已有 ' + window.__cytBg + ' 在跑，' + VERSION + ' 不啟動');
   window.__cytBg = VERSION;
@@ -310,13 +310,18 @@ CYT.play && (function () {
     const v = e.target; if (!isMain(v)) return;
     log(n + ' t=' + v.currentTime.toFixed(2) + (v.muted ? ' 靜音' : '') + (v.error ? ' 錯誤碼=' + v.error.code : ''));
   }, true));
-  let lastT = -1, lastAt = 0, stuckLogged = false;
+  // 時間走不到 0.05 秒就算沒走（只差 0.01 秒的「恢復」是假的，實機日誌）
+  let lastT = -1, lastAt = 0, stuckLogged = false, kickAt = 0;
   setInterval(() => {
     const v = mainVideo();
-    if (!v || v.paused || !visible()) { lastT = -1; return; }
+    if (!v || v.paused || v.seeking || !visible()) { lastT = -1; return; }
     const t = v.currentTime, n = now();
-    if (t !== lastT) { if (stuckLogged) log('恢復走動 t=' + t.toFixed(2)); lastT = t; lastAt = n; stuckLogged = false; return; }
-    if (!stuckLogged && n - lastAt > 400) { stuckLogged = true; log('⚠ 卡住（播放中但時間沒走）t=' + t.toFixed(2) + ' rs=' + v.readyState + ' 已載=' + ranges(v.buffered)); }
+    if (lastT < 0 || Math.abs(t - lastT) > 0.05) { if (stuckLogged) log('恢復走動 t=' + t.toFixed(2)); lastT = t; lastAt = n; stuckLogged = false; return; }
+    if (n - lastAt < 400) return;
+    if (!stuckLogged) { stuckLogged = true; log('⚠ 卡住（播放中但時間沒走）t=' + t.toFixed(2) + ' rs=' + v.readyState + ' 已載=' + ranges(v.buffered)); }
+    // 資料在手上卻不走：重新整理後沒點就切走、回來再按暫停／播放，WebKit 會「在播」但卡 14 秒（實機，v3.12 就有）。原地跳一下立刻恢復
+    let ahead = 0; for (let i = 0; i < v.buffered.length; i++) if (v.buffered.start(i) <= t && t < v.buffered.end(i)) ahead = v.buffered.end(i) - t;
+    if (v.readyState >= 3 && ahead > 1 && n - kickAt > 1500) { kickAt = n; v.currentTime = t; log('卡住：資料在，原地跳一下'); }
   }, 100);
 
   const away = () => !!(blurAt || hiddenAt) || !visible();
@@ -366,6 +371,9 @@ CYT.play && (function () {
       m.muted = true; m.playsInline = true; m.disableRemotePlayback = true; m.preload = 'auto';
       m.setAttribute('playsinline', ''); m.setAttribute('data-mirror', '');
       m.style.cssText = 'position:absolute;width:0;height:0;pointer-events:none';
+      // 點影像元素的事件不往上傳：YouTube 在 #movie_player 上的「點兩下快轉」會把單擊判成暫停（0.25 秒後 pauseVideo()，v3.11–v3.12 的 bug）。
+      // 停在影像元素本身的冒泡階段：系統控制列（影像元素內部）和腳本在捕獲階段的監聽照常收到。
+      ['pointerdown', 'pointerup', 'pointercancel', 'mousedown', 'mouseup', 'click', 'dblclick', 'touchstart', 'touchmove', 'touchend'].forEach((n) => m.addEventListener(n, (e) => e.stopPropagation(), { passive: true }));
       // 馬上放進頁面：沒放進去的影像元素 sourceopen 會晚到，前幾段資料只能排隊
       const v0 = mainVideo(); if (v0) v0.after(m); else document.documentElement.appendChild(m);
       const sb = new EventTarget(), q = [], st = { timestampOffset: 0, appendWindowStart: 0, appendWindowEnd: Infinity, mode: 'segments' };
@@ -455,7 +463,13 @@ CYT.play && (function () {
       log('拖畫面進度條 → ' + m.currentTime.toFixed(2)); v.currentTime = m.currentTime;
     }, true);
     document.addEventListener('pause', (e) => { const v = mainVideo(); if (e.target === mir.m && v && !v.paused && byFinger()) { log('畫面上按暫停'); v.pause(); } }, true);
-    document.addEventListener('play', (e) => { const v = mainVideo(); if (e.target === mir.m && v && v.paused && byFinger()) requestPlay(v, '畫面上按播放'); }, true);
+    // 前景、已開過聲音：直接有聲播（走 requestPlay 會先靜音 3 秒）。被擋才退回靜音起播
+    document.addEventListener('play', (e) => {
+      const v = mainVideo(); if (e.target !== mir.m || !v || !v.paused || !byFinger()) return;
+      v.currentTime = v.currentTime; // 先原地跳一下：沒點就切走過的頁面，暫停後直接 play() 會「在播」但卡住（見卡住偵測）
+      if (v.muted || !visible()) return requestPlay(v, '畫面上按播放');
+      v.play().then(() => log('畫面上按播放：有聲直接播'), (er) => { log('畫面上按播放：有聲被擋 ' + er.name); requestPlay(v, '畫面上按播放'); });
+    }, true);
     // 跟著主元素：位置、播放／暫停、速度、時間（差超過 0.2 秒就對齊；對齊只讓畫面頓一下，聲音不受影響）
     setInterval(() => {
       const m = mir.m, v = mainVideo();

@@ -72,6 +72,19 @@ async function ensurePlaying() {
   if (s.p) { Ag(`a.P().playVideo(),1`); await sleep(1500); }
 }
 
+// 按影像元素上的系統暫停／播放鍵（先送手指落點事件，腳本才認得是手指）
+const btn = (op) => Ag(`(()=>{const m=window.__cytMirror,r=m.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;
+  const o={bubbles:true,cancelable:true,composed:true,clientX:x,clientY:y,pointerId:7,pointerType:'touch',isPrimary:true,view:window};
+  m.dispatchEvent(new PointerEvent('pointerdown',o));m.dispatchEvent(new PointerEvent('pointerup',o));m.${op}();return 1})()`);
+// 暫停 1.5 秒再播放：回傳播放後 2 秒內最後是否在播、有聲、走了多少（卡住會被腳本救回，所以看 2 秒）
+async function pausePlay() {
+  btn('pause'); await sleep(1500);
+  const s0 = A(`{p:a.v().paused,ct:a.v().currentTime}`);
+  btn('play'); await sleep(2000);
+  const s = A(`{p:a.v().paused,m:a.v().muted,ct:a.v().currentTime}`);
+  return { ok: s0.p && !s.p && !s.m && s.ct > s0.ct + 1.2, txt: `暫停${s0.p ? '✓' : '✗'}→播放後${s.p ? '暫停' : '在播'}${s.m ? '靜音' : '有聲'} 2 秒走${(s.ct - s0.ct).toFixed(1)}s` };
+}
+
 const CHECKS = {
   // 1. 重新整理後自動播放
   async 1() {
@@ -199,6 +212,31 @@ const CHECKS = {
     const u = A(`{p:a.v().paused,m:a.v().muted}`);
     record(7, '重新整理後沒點就切走 10 秒：回來還在播、點一下有聲', !s.p && s.ct > t0 + 8 && !u.p && !u.m,
       `回來${s.p ? '暫停' : '在播'}${s.m ? '（靜音）' : ''} 走了${(s.ct - t0).toFixed(1)}s｜點後${u.p ? '暫停' : '在播'}${u.m ? '靜音' : '有聲'}`);
+    // 7b. 接著按暫停再按播放：v3.12／v3.13 初版會「在播」但時間卡 14 秒（只有沒點就切走過才會）
+    const pp = [await pausePlay(), await pausePlay()];
+    record('7b', '沒點就切走過，回來按暫停再播放：聲音在走（2 次）', pp.every((o) => o.ok), pp.map((o) => o.txt).join(' / '));
+  },
+  // 8. 點一下畫面（開聲音、叫出控制列）不能暫停。v3.11 起影像元素在上層接手指，點擊冒泡到 #movie_player，
+  // YouTube 的「點兩下快轉」等 0.25 秒判定成單擊 → pauseVideo()（實機 pause() 呼叫來源：pauseVideo@base.js）。
+  // 規則 3：先 elementFromPoint 找手指落點，再對那個元素送 pointer/click（YouTube 認 pointer 事件；只送 touch 重現不出來）
+  async 8() {
+    await ensurePlaying();
+    const out = [];
+    for (const [fx, fy] of [[0.5, 0.45], [0.7, 0.6], [0.3, 0.4]]) {
+      const hit = Ag(`(()=>{const r=a.P().getBoundingClientRect(),x=r.x+r.width*${fx},y=r.y+r.height*${fy},el=document.elementFromPoint(x,y);
+        const o={bubbles:true,cancelable:true,composed:true,clientX:x,clientY:y,pointerId:7,pointerType:'touch',isPrimary:true,view:window};
+        for(const n of ['pointerdown','pointerup'])el.dispatchEvent(new PointerEvent(n,o));
+        for(const n of ['mousedown','mouseup','click'])el.dispatchEvent(new MouseEvent(n,o));
+        return el===window.__cytMirror?'影像':el===a.v()?'主':el.tagName})()`);
+      await sleep(1200);
+      const s = A(`{p:a.v().paused}`);
+      out.push({ ok: !s.p, txt: `點${hit}→${s.p ? '暫停✗' : '在播'}` });
+      if (s.p) { Ag(`a.v().play(),1`); await sleep(1000); }
+    }
+    record(8, '點一下畫面不會暫停（3 個落點）', out.every((o) => o.ok), out.map((o) => o.txt).join(' / '));
+    // 8b. 按畫面上的暫停鍵、再按播放鍵：馬上有聲、時間在走（v3.12 會先靜音 3 秒）
+    const out2 = [await pausePlay(), await pausePlay()];
+    record('8b', '按畫面暫停鍵再按播放鍵：有聲、2 秒內走滿 1.2 秒（2 次）', out2.every((o) => o.ok), out2.map((o) => o.txt).join(' / '));
   },
 };
 
