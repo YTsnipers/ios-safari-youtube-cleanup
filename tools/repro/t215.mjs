@@ -38,7 +38,7 @@ async function setup({ autoplay = true, flags = {}, fakeHls = false } = {}) {
   const p = await c.newPage();
   return { b, p, w: (ms) => p.waitForTimeout(ms) };
 }
-const st = (p) => p.evaluate(() => { const v = document.querySelector('video[data-shim]'); return { page: new URLSearchParams(location.search).get('v'), audios: document.querySelectorAll('audio').length, v: v && { src: (v.currentSrc || '').slice(0, 5), t: +v.currentTime.toFixed(2), d: +v.duration.toFixed(1), paused: v.paused, muted: v.muted }, log: (window.__cyt || { lines: [] }).lines.slice(-6) }; });
+const st = (p) => p.evaluate(() => { const v = document.querySelector('video[data-shim]'); return { page: new URLSearchParams(location.search).get('v'), audios: [...document.querySelectorAll('audio')].filter((a) => !window.__cyt || a !== window.__cyt.au).length, v: v && { src: (v.currentSrc || '').slice(0, 5), t: +v.currentTime.toFixed(2), d: +v.duration.toFixed(1), paused: v.paused, muted: v.muted }, log: (window.__cyt || { lines: [] }).lines.slice(-6) }; });
 const SV = (p, js) => p.evaluate(`(() => { const v = document.querySelector('video[data-shim]'); ${js} })()`);
 
 let ids;
