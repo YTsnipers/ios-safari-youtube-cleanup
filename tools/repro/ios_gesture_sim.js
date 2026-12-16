@@ -13,6 +13,14 @@
     if (!this.muted && this.volume && !unlocked.has(this)) { (window.__sim = window.__sim || []).push('denied play'); return Promise.reject(new DOMException('sim', 'NotAllowedError')); }
     return play.apply(this, arguments);
   };
+  // autoplay 屬性自己開播（沒經 play()）：iOS 一樣不准有聲、也不准在看不見時開（InvisibleAutoplayNotPermitted）；Mac 沒這些限制，這裡代為擋下
+  const called = new WeakMap(), _play = HTMLMediaElement.prototype.play;
+  HTMLMediaElement.prototype.play = function () { const at = Date.now(), el = this; called.set(el, at); const r = _play.apply(el, arguments); r.catch(() => { if (called.get(el) === at) called.delete(el); }); return r; };
+  document.addEventListener('play', (e) => {
+    const v = e.target; if (!(v instanceof HTMLMediaElement) || Date.now() - (called.get(v) || 0) < 1000) return;
+    const hidden = getComputedStyle(v).visibility !== 'visible';
+    if ((!v.muted && v.volume && !unlocked.has(v)) || hidden) { (window.__sim = window.__sim || []).push('denied attr autoplay'); v.pause(); }
+  }, true);
   const md = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'muted');
   Object.defineProperty(HTMLMediaElement.prototype, 'muted', { configurable: true, get() { return md.get.call(this); }, set(m) {
     if (gesture()) unlocked.add(this);
