@@ -305,9 +305,9 @@ CYT.play && (function () {
   }
 
   // ---- 時間軸：主影片事件與「畫面在、時間卻沒走」的卡住偵測（前景才量；背景計時器會被凍結，量了不準）----
-  ['playing', 'waiting', 'stalled', 'seeking'].forEach((n) => document.addEventListener(n, (e) => {
+  ['playing', 'waiting', 'stalled', 'seeking', 'emptied'].forEach((n) => document.addEventListener(n, (e) => {
     const v = e.target; if (!isMain(v)) return;
-    log(n + ' t=' + v.currentTime.toFixed(2) + (v.muted ? ' 靜音' : ''));
+    log(n + ' t=' + v.currentTime.toFixed(2) + (v.muted ? ' 靜音' : '') + (v.error ? ' 錯誤碼=' + v.error.code : ''));
   }, true));
   let lastT = -1, lastAt = 0, stuckLogged = false;
   setInterval(() => {
@@ -428,8 +428,10 @@ CYT.play && (function () {
       if (document.hidden) return;
       if (v.paused) { if (!m.paused) m.pause(); } else if (m.paused && m.readyState >= 2) m.play().catch(() => {});
       if (m.playbackRate !== v.playbackRate) m.playbackRate = v.playbackRate;
-      if (m.readyState >= 1 && !m.seeking && Math.abs(m.currentTime - v.currentTime) > 0.2) m.currentTime = v.currentTime;
+      // 影像元素跳轉中還沒到（例如目標沒下載到）時，主元素又跳走 → 直接改目標；不改會一直卡在舊目標，畫面永遠不動
+      if (m.readyState >= 1 && Math.abs(m.currentTime - v.currentTime) > (m.seeking ? 1.5 : 0.2)) m.currentTime = v.currentTime;
     }, 250);
+    document.addEventListener('seeking', (e) => { const m = mir.m; if (m && !mir.broken && isMain(e.target) && m.readyState >= 1) m.currentTime = e.target.currentTime; }, true);
   })();
   document.addEventListener('playing', (e) => { if (isMain(e.target) && (away() || mirrorOk())) videoOff(away() ? '背景開播' : '畫面交給影像元素'); }, true);
   document.addEventListener('play', (e) => { if (isMain(e.target) && !away()) videoOn('按播放'); }, true);
