@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Clean YouTube
 // @namespace    https://github.com/YTsnipers
-// @version      3.6
+// @version      3.7
 // @description  Hide Shorts and the app banner; keep playing in background (with Vinegar) without pausing on switch-away/back; autoplay within ~1s of load
 // @match        https://m.youtube.com/*
 // @match        https://www.youtube.com/*
@@ -72,7 +72,7 @@ CYT.ui && (function () {
 CYT.play && (function () {
   'use strict';
   if (location.hostname !== 'm.youtube.com') return;
-  const VERSION = '3.6';
+  const VERSION = '3.7';
   const DEBUG = true; // 左下角顯示最近事件，手機測試用；確認正常後改 false
   // 冪等：同一頁只跑一份（例如舊版沒刪、或注入兩次）；第二份若再改寫 visibilityState 會讀到假值而失效
   if (window.__cytBg) return console.warn('[cyt] 已有 ' + window.__cytBg + ' 在跑，' + VERSION + ' 不啟動');
@@ -185,7 +185,7 @@ CYT.play && (function () {
     const id = leaveId;
     requestPlay(v, '續播（' + why + '）').then((r) => { if (id !== leaveId) return check('補檢'); if (r) resumed = true; else if (++fails >= MAX_KICKS) log('續播放棄（失敗 ' + MAX_KICKS + ' 次）'); });
   }
-  function back(why) { if (why === '回前景') measureReturn(); leaveId++; doUnmute('回來'); if (blurAt || hiddenAt) log(why); blurAt = hiddenAt = 0; lastPause = null; resumed = false; fails = 0; }
+  function back(why) { if (why === '回前景') measureReturn(); scheduleVideoOn(); leaveId++; doUnmute('回來'); if (blurAt || hiddenAt) log(why); blurAt = hiddenAt = 0; lastPause = null; resumed = false; fails = 0; }
   document.addEventListener('pause', (e) => {
     const v = e.target;
     if (!isMain(v) || v.ended) return;
@@ -321,10 +321,26 @@ CYT.play && (function () {
   // ---- 規則 4：離開時關掉影像軌，只留聲音 ----
   // iOS 切回 Safari 時會清掉影像管線重建，第一張畫面出來前聲音跟著停 0.17～0.26 秒（沒裝腳本也一樣，實機量過）。
   // 影像軌關著就沒有東西要重建：切回時聲音 0 停頓（實機量過）。代價：回來畫面是黑的；點播放器或前景換下一首才開回影像
-  // （開回那一下聲音會停約 0.26 秒，但那是使用者自己點的）。
+  // （開回那一下聲音會停約 0.13～0.28 秒：WebKit 要等第一張畫面解出來才讓聲音繼續走，實機量過）。
+// v3.7：回來 RESTORE_DELAY 後自動開回影像，不用再點；開回後量一次聲音停多久寫進日誌。
   const tracks = (v) => (v && v.videoTracks ? [...v.videoTracks] : []);
   const away = () => !!(blurAt || hiddenAt) || !visible();
+  const RESTORE_DELAY = 2000;
+  let restoreTimer = 0;
+  function scheduleVideoOn() { clearTimeout(restoreTimer); restoreTimer = setTimeout(() => { if (!away()) videoOn('自動恢復'); }, RESTORE_DELAY); }
+  function measureFreeze(why) {
+    const v = mainVideo(); if (!v || v.paused) return;
+    const t0 = performance.now(); let lastCt = v.currentTime, moveAt = t0, freeze = 0;
+    const raf = () => {
+      const n = performance.now(), ct = v.currentTime;
+      if (ct !== lastCt || v.paused) { freeze = Math.max(freeze, n - moveAt); moveAt = n; lastCt = ct; }
+      if (n - t0 < 1500) return requestAnimationFrame(raf);
+      log('開影像（' + why + '）後聲音停最久 ' + Math.round(Math.max(freeze, n - moveAt)) + 'ms');
+    };
+    requestAnimationFrame(raf);
+  }
   function videoOff(why) {
+    clearTimeout(restoreTimer);
     const ts = tracks(mainVideo()).filter((t) => t.selected);
     if (!ts.length) return;
     ts.forEach((t) => { t.selected = false; });
@@ -335,6 +351,7 @@ CYT.play && (function () {
     if (!ts.length || ts.some((t) => t.selected)) return;
     ts[0].selected = true;
     log('開影像（' + why + '）');
+    measureFreeze(why);
   }
   function tapVideo(e) { const p = document.querySelector('#movie_player'); if (p && e.target instanceof Node && p.contains(e.target) && !away()) videoOn('點畫面'); }
   // 換曲：新影片的影像軌預設是開的。人不在就關掉（不然下次切回又要重建），人在就確保開著
