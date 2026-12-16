@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Clean YouTube
 // @namespace    https://github.com/YTsnipers
-// @version      3.5
+// @version      3.6
 // @description  Hide Shorts and the app banner; keep playing in background (with Vinegar) without pausing on switch-away/back; autoplay within ~1s of load
 // @match        https://m.youtube.com/*
 // @match        https://www.youtube.com/*
@@ -72,7 +72,7 @@ CYT.ui && (function () {
 CYT.play && (function () {
   'use strict';
   if (location.hostname !== 'm.youtube.com') return;
-  const VERSION = '3.5';
+  const VERSION = '3.6';
   const DEBUG = true; // 左下角顯示最近事件，手機測試用；確認正常後改 false
   // 冪等：同一頁只跑一份（例如舊版沒刪、或注入兩次）；第二份若再改寫 visibilityState 會讀到假值而失效
   if (window.__cytBg) return console.warn('[cyt] 已有 ' + window.__cytBg + ' 在跑，' + VERSION + ' 不啟動');
@@ -83,7 +83,6 @@ CYT.play && (function () {
   const NEXT_WINDOW = 20000;  // 背景曲終後這段內，下一首沒開播就幫忙開
   const MAX_KICKS = 3;        // 補按失敗時最多重試幾次（成功一次就停，避免跟 iOS 或 Vinegar 互搶）
   const AUTOSTART_GIVEUP = 12000; // 新開／重新整理的觀看頁：這段時間內還沒在播就放棄並寫原因
-  const ARM_HIDE = 450;           // ④ 移出可視範圍多久（實機量到 WebKit 約 360ms 才反應）
 
   // ---- 可觀測性：左下角日誌（毫秒），跨換頁保留在 sessionStorage ----
   let lines = [];
@@ -248,41 +247,37 @@ CYT.play && (function () {
     if (v) setMuted(v, false); // 只開聲音、不碰播放／暫停：第一下可能就是按暫停
     log('第一次點擊：開聲音');
   }
-  // 誰在什麼時候對主影片呼叫過 play()：搶輸 YouTube（它先非手勢 play 過）④ 就做不成，日誌要看得出來
-  const playCalls = new WeakMap();
+  // ---- ④ 預先放一筆中斷：讓第一次切到桌面也不被暫停 ----
+  // iOS 進背景時對正在播的影片 beginInterruption(EnteringBackground) → 暫停。若堆疊裡已經有一筆中斷，新的那筆會被忽略（不暫停）。
+  // 實機 WebKit 日誌：沒裝這個時，第一次離開會暫停，之後的離開都不會，因為第一次留下一筆沒被結束的中斷。
+  // 做法：元素第一次 play() 之前（WebKit 的 InvisibleAutoplayNotPermitted 限制還在），開 autoplay 屬性並 display:none
+  // → WebKit 判定「不可見的自動播放」→ beginInterruption(InvisibleAutoplay)。接著先拿掉 autoplay、再恢復顯示（順序不能反，
+  // 屬性還在時恢復顯示會結束那筆中斷），再真的 play()：狀態變成播放中，那筆中斷留在堆疊裡。
+  // 必須在 play() 之前：沒手勢的 play() 會拿掉那個限制（v3.3–v3.5 在播放器開播後才做，實機日誌確認來不及）。
+  const ARM_WAIT = 50; // 等 WebKit 的 media 任務跑完 updateShouldAutoplay
   const origPlay = HTMLMediaElement.prototype.play;
-  // 被擋下（reject）的 play() 不算：WebKit 在擋下之前不會撤掉 ④ 需要的限制
+  const armed = new WeakSet();
+  let armOk = false;
   HTMLMediaElement.prototype.play = function () {
-    const first = !playCalls.has(this), at = now(), el = this;
-    if (first) playCalls.set(el, at);
-    const p = origPlay.apply(el, arguments);
-    if (first && p && p.catch) p.catch(() => { if (playCalls.get(el) === at) playCalls.delete(el); });
-    return p;
+    const v = this;
+    if (armed.has(v) || !(v instanceof HTMLVideoElement) || !v.paused) return origPlay.apply(v, arguments);
+    armed.add(v);
+    const st = v.style, prevDisplay = st.getPropertyValue('display'), prevPrio = st.getPropertyPriority('display');
+    v.autoplay = true;
+    st.setProperty('display', 'none', 'important');
+    return new Promise((res, rej) => setTimeout(() => {
+      v.autoplay = false; // 一律拿掉：留著的話恢復顯示時 WebKit 會結束那筆中斷
+      if (prevDisplay) st.setProperty('display', prevDisplay, prevPrio); else st.removeProperty('display');
+      armOk = true;
+      log('免疫：已設（play 前）');
+      origPlay.call(v).then(res, rej);
+    }, ARM_WAIT));
   };
   const navStart = performance.timeOrigin || now();
   const sinceLoad = () => Math.round(now() - navStart) + 'ms';
-  const armed = new WeakSet();
-  // ④：移出可視範圍 ARM_HIDE 毫秒（autoplay 屬性開著），之後先拿掉 autoplay 再移回來（順序不能反：
-  // 屬性還在時移回可視範圍，WebKit 會清掉那筆中斷）。之後第一次 play() 成功，這筆就永久卡住。
-  function arm(v) {
-    armed.add(v);
-    if (playCalls.has(v) || !v.paused) { log('免疫：來不及（已被 play 過）'); return Promise.resolve(false); }
-    const st = v.style;
-    if (v.autoplay) log('注意：影片原本就有 autoplay 屬性，已拿掉');
-    log('免疫：設定中 readyState=' + v.readyState + (v.currentSrc || v.src ? '' : ' 無來源'));
-    v.autoplay = true;
-    st.setProperty('visibility', 'hidden', 'important');
-    st.setProperty('transform', 'translateX(-300vw)', 'important');
-    v.getBoundingClientRect();
-    return new Promise((res) => setTimeout(() => {
-      v.autoplay = false;
-      st.removeProperty('visibility'); st.removeProperty('transform');
-      res(true);
-    }, ARM_HIDE));
-  }
   if (/^\/watch/.test(location.pathname)) {
     const t0 = now();
-    let busy = false, retryAt = 0, armOk = false, kicked = false, playingSince = 0;
+    let busy = false, retryAt = 0, kicked = false, playingSince = 0;
     const tick = setInterval(() => {
       if (busy || now() < retryAt) return;
       const v = document.querySelector('#movie_player video'), mp = document.getElementById('movie_player');
@@ -298,7 +293,6 @@ CYT.play && (function () {
       playingSince = 0;
       if (now() - t0 > AUTOSTART_GIVEUP) { clearInterval(tick); return log('⚠ 自動播放沒成功：' + (v ? 'src=' + +!!(v.currentSrc || v.src) + ' rs=' + v.readyState : 'no video')); }
       if (!v || !v.isConnected || !v.getBoundingClientRect().width) return;
-      if (!armed.has(v)) { busy = true; arm(v).then((ok) => { armOk = ok; busy = false; }); return; }
       if (!(v.currentSrc || v.src) || v.readyState < 1) {
         // YouTube 還沒載入串流（要等播放請求才載）：靜音後請播放器自己開播，一次就好。
         // 播放器會先用有聲狀態起播 → iOS 系統暫停一次（畫面還沒出來，看不到）；串流一到可播就由下面靜音重播（實機：請播放器→開播約 0.6 秒）
