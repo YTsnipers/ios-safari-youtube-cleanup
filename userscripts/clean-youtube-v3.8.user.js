@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Clean YouTube
 // @namespace    https://github.com/YTsnipers
-// @version      3.7
+// @version      3.8
 // @description  Hide Shorts and the app banner; keep playing in background (with Vinegar) without pausing on switch-away/back; autoplay within ~1s of load
 // @match        https://m.youtube.com/*
 // @match        https://www.youtube.com/*
@@ -72,7 +72,7 @@ CYT.ui && (function () {
 CYT.play && (function () {
   'use strict';
   if (location.hostname !== 'm.youtube.com') return;
-  const VERSION = '3.7';
+  const VERSION = '3.8';
   const DEBUG = true; // 左下角顯示最近事件，手機測試用；確認正常後改 false
   // 冪等：同一頁只跑一份（例如舊版沒刪、或注入兩次）；第二份若再改寫 visibilityState 會讀到假值而失效
   if (window.__cytBg) return console.warn('[cyt] 已有 ' + window.__cytBg + ' 在跑，' + VERSION + ' 不啟動');
@@ -185,7 +185,7 @@ CYT.play && (function () {
     const id = leaveId;
     requestPlay(v, '續播（' + why + '）').then((r) => { if (id !== leaveId) return check('補檢'); if (r) resumed = true; else if (++fails >= MAX_KICKS) log('續播放棄（失敗 ' + MAX_KICKS + ' 次）'); });
   }
-  function back(why) { if (why === '回前景') measureReturn(); scheduleVideoOn(); leaveId++; doUnmute('回來'); if (blurAt || hiddenAt) log(why); blurAt = hiddenAt = 0; lastPause = null; resumed = false; fails = 0; }
+  function back(why) { if (why === '回前景') measureReturn(); leaveId++; doUnmute('回來'); if (blurAt || hiddenAt) log(why); blurAt = hiddenAt = 0; lastPause = null; resumed = false; fails = 0; }
   document.addEventListener('pause', (e) => {
     const v = e.target;
     if (!isMain(v) || v.ended) return;
@@ -315,19 +315,18 @@ CYT.play && (function () {
     if (!v || v.paused || !visible()) { lastT = -1; return; }
     const t = v.currentTime, n = now();
     if (t !== lastT) { if (stuckLogged) log('恢復走動 t=' + t.toFixed(2)); lastT = t; lastAt = n; stuckLogged = false; return; }
-    if (!stuckLogged && n - lastAt > 400) { stuckLogged = true; log('⚠ 卡住（播放中但時間沒走）t=' + t.toFixed(2)); }
+    if (!stuckLogged && n - lastAt > 400) { stuckLogged = true; log('⚠ 卡住（播放中但時間沒走）t=' + t.toFixed(2) + ' rs=' + v.readyState + ' 已載=' + ranges(v.buffered)); videoOff('卡住，先讓聲音走'); }
   }, 100);
 
   // ---- 規則 4：離開時關掉影像軌，只留聲音 ----
   // iOS 切回 Safari 時會清掉影像管線重建，第一張畫面出來前聲音跟著停 0.17～0.26 秒（沒裝腳本也一樣，實機量過）。
   // 影像軌關著就沒有東西要重建：切回時聲音 0 停頓（實機量過）。代價：回來畫面是黑的；點播放器或前景換下一首才開回影像
   // （開回那一下聲音會停約 0.13～0.28 秒：WebKit 要等第一張畫面解出來才讓聲音繼續走，實機量過）。
-// v3.7：回來 RESTORE_DELAY 後自動開回影像，不用再點；開回後量一次聲音停多久寫進日誌。
+// v3.8：開回影像只挑聲音本來就斷的時機——點畫面、按播放、拖進度、換曲；不用計時器自動開（v3.7 試過，每次停 0.09～0.23 秒）。
+// 播放中時間卡住（多半是拖進度後影像還沒下載到，聲音卻在等影像）→ 先關影像讓聲音走。
   const tracks = (v) => (v && v.videoTracks ? [...v.videoTracks] : []);
   const away = () => !!(blurAt || hiddenAt) || !visible();
-  const RESTORE_DELAY = 2000;
-  let restoreTimer = 0;
-  function scheduleVideoOn() { clearTimeout(restoreTimer); restoreTimer = setTimeout(() => { if (!away()) videoOn('自動恢復'); }, RESTORE_DELAY); }
+  const ranges = (r) => [...Array(r.length)].map((_, i) => r.start(i).toFixed(1) + '-' + r.end(i).toFixed(1)).join(',') || '無';
   function measureFreeze(why) {
     const v = mainVideo(); if (!v || v.paused) return;
     const t0 = performance.now(); let lastCt = v.currentTime, moveAt = t0, freeze = 0;
@@ -340,7 +339,6 @@ CYT.play && (function () {
     requestAnimationFrame(raf);
   }
   function videoOff(why) {
-    clearTimeout(restoreTimer);
     const ts = tracks(mainVideo()).filter((t) => t.selected);
     if (!ts.length) return;
     ts.forEach((t) => { t.selected = false; });
@@ -357,6 +355,8 @@ CYT.play && (function () {
   // 換曲：新影片的影像軌預設是開的。人不在就關掉（不然下次切回又要重建），人在就確保開著
   document.addEventListener('loadedmetadata', (e) => { if (isMain(e.target)) away() ? videoOff('背景換曲') : videoOn('換曲'); }, true);
   document.addEventListener('playing', (e) => { if (isMain(e.target) && away()) videoOff('背景開播'); }, true);
+  document.addEventListener('play', (e) => { if (isMain(e.target) && !away()) videoOn('按播放'); }, true);
+  document.addEventListener('seeking', (e) => { if (isMain(e.target) && !away()) videoOn('拖進度'); }, true);
 
   // ---- 量測切回那一下：聲音缺口＝牆鐘走的時間減媒體時間走的時間；畫面不用 requestVideoFrameCallback：它會讓 WebKit 改走解碼工作階段，切走時拆畫面層（量測本身會製造卡頓） ----
   let leaveMark = null; // 離開當下的 { wall, ct }；回來時算整段離開期間聲音少了多少
