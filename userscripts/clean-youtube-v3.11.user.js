@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Clean YouTube
 // @namespace    https://github.com/YTsnipers
-// @version      3.10
+// @version      3.11
 // @description  Hide Shorts and the app banner; keep playing in background (with Vinegar) without pausing on switch-away/back; autoplay within ~1s of load
 // @match        https://m.youtube.com/*
 // @match        https://www.youtube.com/*
@@ -72,7 +72,7 @@ CYT.ui && (function () {
 CYT.play && (function () {
   'use strict';
   if (location.hostname !== 'm.youtube.com') return;
-  const VERSION = '3.10';
+  const VERSION = '3.11';
   const DEBUG = true; // 左下角顯示最近事件，手機測試用；確認正常後改 false
   // 冪等：同一頁只跑一份（例如舊版沒刪、或注入兩次）；第二份若再改寫 visibilityState 會讀到假值而失效
   if (window.__cytBg) return console.warn('[cyt] 已有 ' + window.__cytBg + ' 在跑，' + VERSION + ' 不啟動');
@@ -484,20 +484,37 @@ CYT.play && (function () {
       log('影像元素：已建立（' + type.split(';')[0] + '）');
       return f;
     }
+    // v3.11：影像元素在上層、接得到手指，使用者看到、拖的是它的系統進度條（Vinegar 開的）。
+    // 主元素沒有影像，放上層的話它的控制列會把畫面蓋黑（實機截圖）；所以反過來：影像元素上的操作轉給主元素。
+    // 分辨方式：手指 1.5 秒內碰過影像元素才算使用者操作。iOS 切背景時會自己暫停靜音影片，那個不能轉，轉了背景聲音就停。
+    const own = { seek: NaN };
+    let touchAt = 0;
+    const mSeek = (m, t) => { own.seek = t; m.currentTime = t; };
+    const byFinger = () => now() - touchAt < 1500 && !away();
+    ['touchstart', 'touchmove', 'touchend', 'pointerdown', 'pointerup'].forEach((n) => document.addEventListener(n, (e) => { if (e.target === mir.m) touchAt = now(); }, true));
+    document.addEventListener('seeking', (e) => {
+      const m = mir.m; if (e.target !== m) return;
+      if (Math.abs(m.currentTime - own.seek) < 0.1) { own.seek = NaN; return; }
+      const v = mainVideo(); if (!v || !byFinger() || Math.abs(v.currentTime - m.currentTime) < 0.3) return;
+      log('拖畫面進度條 → ' + m.currentTime.toFixed(2)); v.currentTime = m.currentTime;
+    }, true);
+    document.addEventListener('pause', (e) => { const v = mainVideo(); if (e.target === mir.m && v && !v.paused && byFinger()) { log('畫面上按暫停'); v.pause(); } }, true);
+    document.addEventListener('play', (e) => { const v = mainVideo(); if (e.target === mir.m && v && v.paused && byFinger()) requestPlay(v, '畫面上按播放'); }, true);
     // 跟著主元素：位置、播放／暫停、速度、時間（差超過 0.2 秒就對齊；對齊只讓畫面頓一下，聲音不受影響）
     setInterval(() => {
       const m = mir.m, v = mainVideo();
       if (!m || mir.broken || !v) return;
       if (m.previousSibling !== v) v.after(m);
       const cs = v.getAttribute('style') || '';
-      if (m.dataset.cs !== cs) { m.dataset.cs = cs; m.setAttribute('style', cs + ';pointer-events:none'); m.className = v.className; }
+      if (m.dataset.cs !== cs) { m.dataset.cs = cs; m.setAttribute('style', cs); m.className = v.className; }
       if (document.hidden) return;
+      if (now() - touchAt < 1500) return; // 手指正在影像元素上操作：先別拉回去，等上面的轉送讓主元素跟上
       if (v.paused) { if (!m.paused) m.pause(); } else if (m.paused && m.readyState >= 2) m.play().catch(() => {});
       if (m.playbackRate !== v.playbackRate) m.playbackRate = v.playbackRate;
       // 影像元素跳轉中還沒到（例如目標沒下載到）時，主元素又跳走 → 直接改目標；不改會一直卡在舊目標，畫面永遠不動
-      if (m.readyState >= 1 && Math.abs(m.currentTime - v.currentTime) > (m.seeking ? 1.5 : 0.2)) m.currentTime = v.currentTime;
+      if (m.readyState >= 1 && Math.abs(m.currentTime - v.currentTime) > (m.seeking ? 1.5 : 0.2)) mSeek(m, v.currentTime);
     }, 250);
-    document.addEventListener('seeking', (e) => { const m = mir.m; if (m && !mir.broken && isMain(e.target) && m.readyState >= 1) m.currentTime = e.target.currentTime; }, true);
+    document.addEventListener('seeking', (e) => { const m = mir.m; if (m && !mir.broken && isMain(e.target) && m.readyState >= 1) mSeek(m, e.target.currentTime); }, true);
   })();
   document.addEventListener('playing', (e) => { if (isMain(e.target) && (away() || mirrorOk())) videoOff(away() ? '背景開播' : '畫面交給影像元素'); }, true);
   document.addEventListener('play', (e) => { if (isMain(e.target) && !away()) videoOn('按播放'); }, true);

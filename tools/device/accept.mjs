@@ -126,6 +126,25 @@ const CHECKS = {
       out.push({ ok, txt: `目標${r.fin.toFixed(0)}→${s.ct.toFixed(1)}${s.bad.length ? ' ' + s.bad.join('|') : ''}${s.pic.ok ? '' : ' 畫面✗'}` });
     }
     record(4, '拖時間軸停在放開處、畫面跟上（3 次）', out.every((o) => o.ok), out.map((o) => o.txt).join(' / '));
+    // 4b. 真手指拖的是系統進度條（Vinegar 開的）：使用者看到的是上層影像元素的進度條，手指要碰得到它
+    const hit = A(`(()=>{const v=a.v(),m=window.__cytMirror,r=a.P().getBoundingClientRect();
+      const at=(y)=>{const e=document.elementFromPoint(r.x+r.width/2,y);return e===v?'主':e===m?'影像':(e?e.tagName:'無')};
+      return {mid:at(r.y+r.height/2),bot:at(r.y+r.height-12),controls:!!(m&&m.controls),above:!!(m&&(v.compareDocumentPosition(m)&Node.DOCUMENT_POSITION_FOLLOWING))}})()`);
+    record('4b', '手指碰得到看得到的那條進度條（影像元素在上層、有進度條）', hit.mid === '影像' && hit.bot === '影像' && hit.controls && hit.above, `正中=${hit.mid} 底部=${hit.bot} 進度條=${hit.controls} 影像在上層=${hit.above}`);
+    // 4c. 模擬手指拖影像元素的進度條：碰影像元素 → 系統改它的時間（連續 3 下）→ 放開。聲音要跟過去、停在那裡、不重載
+    await ensurePlaying();
+    const out2 = [];
+    for (const dir of [1, -1]) {
+      const t = A(`a.now()`);
+      const r = A(`(()=>{const v=a.v(),m=window.__cytMirror,d=v.duration,c=v.currentTime;const fin=Math.max(5,Math.min(d-30,c+${dir}*50));
+        const touch=(n)=>m.dispatchEvent(new Event(n,{bubbles:true}));touch('touchstart');
+        [0.3,0.6,1].forEach((f,i)=>setTimeout(()=>{touch('touchmove');m.currentTime=c+(fin-c)*f;if(i===2)setTimeout(()=>touch('touchend'),50)},i*80));return {fin,href:location.href}})()`);
+      await sleep(4000);
+      const s = A(`{ct:a.v().currentTime,href:location.href,pic:a.pic(),bad:a.since(${JSON.stringify(t)}).filter(l=>/影像元素出錯|emptied|整頁卸載|啟動/.test(l))}`);
+      const ok = s.ct >= r.fin - 0.5 && s.ct <= r.fin + 6 && s.pic.ok && !s.bad.length && s.href === r.href;
+      out2.push({ ok, txt: `目標${r.fin.toFixed(0)}→${s.ct.toFixed(1)}${s.bad.length ? ' ' + s.bad.join('|') : ''}${s.pic.ok ? '' : ' 畫面✗'}` });
+    }
+    record('4c', '手指拖畫面進度條：聲音跟過去、停在那裡、不重載（2 次）', out2.every((o) => o.ok), out2.map((o) => o.txt).join(' / '));
   },
   // 5. 暫停後切換：回來仍暫停
   async 5() {
