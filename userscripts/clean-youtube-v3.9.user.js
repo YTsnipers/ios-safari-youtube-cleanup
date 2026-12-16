@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Clean YouTube
 // @namespace    https://github.com/YTsnipers
-// @version      3.8
+// @version      3.9
 // @description  Hide Shorts and the app banner; keep playing in background (with Vinegar) without pausing on switch-away/back; autoplay within ~1s of load
 // @match        https://m.youtube.com/*
 // @match        https://www.youtube.com/*
@@ -72,7 +72,7 @@ CYT.ui && (function () {
 CYT.play && (function () {
   'use strict';
   if (location.hostname !== 'm.youtube.com') return;
-  const VERSION = '3.8';
+  const VERSION = '3.9';
   const DEBUG = true; // 左下角顯示最近事件，手機測試用；確認正常後改 false
   // 冪等：同一頁只跑一份（例如舊版沒刪、或注入兩次）；第二份若再改寫 visibilityState 會讀到假值而失效
   if (window.__cytBg) return console.warn('[cyt] 已有 ' + window.__cytBg + ' 在跑，' + VERSION + ' 不啟動');
@@ -104,9 +104,9 @@ CYT.play && (function () {
   }
 
   const now = () => Date.now();
-  const isVideo = (v) => !!v && v.tagName === 'VIDEO' && !!(v.currentSrc || v.src);
+  const isVideo = (v) => !!v && v.tagName === 'VIDEO' && !v.hasAttribute('data-mirror') && !!(v.currentSrc || v.src);
   // 唯一的主影片入口：YouTube 播放器裡的 <video>；找不到（Vinegar 改版）就退回頁面上第一個有來源的 <video>
-  const mainVideo = () => { const y = document.querySelector('#movie_player video'); return isVideo(y) ? y : [...document.querySelectorAll('video')].find(isVideo) || y || null; };
+  const mainVideo = () => { const y = document.querySelector('#movie_player video:not([data-mirror])'); return isVideo(y) ? y : [...document.querySelectorAll('video')].find(isVideo) || y || null; };
   const isMain = (v) => isVideo(v) && v === mainVideo();
 
   // 真實前景／背景：開頁當下抓原生 getter，之後別人（擴充功能、其他腳本）改寫 visibilityState 也不受騙
@@ -260,7 +260,7 @@ CYT.play && (function () {
   let armOk = false;
   HTMLMediaElement.prototype.play = function () {
     const v = this;
-    if (armed.has(v) || !(v instanceof HTMLVideoElement) || !v.paused) return origPlay.apply(v, arguments);
+    if (armed.has(v) || !(v instanceof HTMLVideoElement) || v.hasAttribute('data-mirror') || !v.paused) return origPlay.apply(v, arguments);
     armed.add(v);
     const st = v.style, prevDisplay = st.getPropertyValue('display'), prevPrio = st.getPropertyPriority('display');
     v.autoplay = true;
@@ -322,6 +322,7 @@ CYT.play && (function () {
   // iOS 切回 Safari 時會清掉影像管線重建，第一張畫面出來前聲音跟著停 0.17～0.26 秒（沒裝腳本也一樣，實機量過）。
   // 影像軌關著就沒有東西要重建：切回時聲音 0 停頓（實機量過）。代價：回來畫面是黑的；點播放器或前景換下一首才開回影像
   // （開回那一下聲音會停約 0.13～0.28 秒：WebKit 要等第一張畫面解出來才讓聲音繼續走，實機量過）。
+// v3.9 起影像改由影像元素（規則 5）播，主元素沒有影像軌，下面的關／開只在瀏覽器沒有 MediaSource 時才用得到。
 // v3.8：開回影像只挑聲音本來就斷的時機——點畫面、按播放、拖進度、換曲；不用計時器自動開（v3.7 試過，每次停 0.09～0.23 秒）。
 // 播放中時間卡住（多半是拖進度後影像還沒下載到，聲音卻在等影像）→ 先關影像讓聲音走。
   const tracks = (v) => (v && v.videoTracks ? [...v.videoTracks] : []);
@@ -345,6 +346,7 @@ CYT.play && (function () {
     log('關影像（' + why + '）');
   }
   function videoOn(why) {
+    if (mirrorOk()) return videoOff('畫面交給影像元素'); // 有影像元素時主元素永遠只放聲音
     const ts = tracks(mainVideo());
     if (!ts.length || ts.some((t) => t.selected)) return;
     ts[0].selected = true;
@@ -354,7 +356,82 @@ CYT.play && (function () {
   function tapVideo(e) { const p = document.querySelector('#movie_player'); if (p && e.target instanceof Node && p.contains(e.target) && !away()) videoOn('點畫面'); }
   // 換曲：新影片的影像軌預設是開的。人不在就關掉（不然下次切回又要重建），人在就確保開著
   document.addEventListener('loadedmetadata', (e) => { if (isMain(e.target)) away() ? videoOff('背景換曲') : videoOn('換曲'); }, true);
-  document.addEventListener('playing', (e) => { if (isMain(e.target) && away()) videoOff('背景開播'); }, true);
+
+  // ---- 規則 5（v3.9）：聲音、畫面拆成兩個元素 ----
+  // 同一個元素只要有影像，WebKit 就讓聲音等第一張畫面（切回、開回影像、拖進度後影像沒到都會停 0.1～數秒）；
+  // 改成關影像軌又會讓拖進度卡死（實機：空殼腳本只關軌，5 次卡 4 次）。
+  // 拆開：YouTube 要的影像 SourceBuffer 換成假的，資料全部轉給另一個靜音影像元素（蓋在上面）；主元素只有聲音，沒有影像可等。
+  const mir = { m: null, broken: false };
+  function mirrorOk() { return !!(mir.m && !mir.broken); }
+  (() => {
+    const MMS = window.ManagedMediaSource || window.MediaSource;
+    if (!MMS) return;
+    const MP = MMS.prototype, mine = new WeakSet(), fakes = new WeakMap(); // fakes：主 MediaSource → 它的影像元素控制
+    const origAdd = MP.addSourceBuffer, origRemoveSB = MP.removeSourceBuffer, origEos = MP.endOfStream;
+    const durD = Object.getOwnPropertyDescriptor(MP, 'duration');
+    MP.addSourceBuffer = function (type) {
+      if (mine.has(this) || !/^video\//.test(type)) return origAdd.call(this, type);
+      const f = mirrorFor(type); fakes.set(this, f); return f.sb;
+    };
+    MP.removeSourceBuffer = function (sb) { const f = fakes.get(this); if (f && f.sb === sb) return; return origRemoveSB.call(this, sb); };
+    MP.endOfStream = function () { const f = fakes.get(this); if (f) f.later(() => { if (f.ms.readyState === 'open') origEos.call(f.ms); }); return origEos.apply(this, arguments); };
+    if (durD) Object.defineProperty(MP, 'duration', { configurable: true, enumerable: true, get() { return durD.get.call(this); }, set(x) { const f = fakes.get(this); if (f) f.later(() => durD.set.call(f.ms, x)); durD.set.call(this, x); } });
+    const NONE = { length: 0, start() { throw new DOMException('', 'IndexSizeError'); }, end() { throw new DOMException('', 'IndexSizeError'); } };
+    function mirrorFor(type) {
+      if (mir.m) mir.m.remove();
+      const m = document.createElement('video');
+      m.muted = true; m.playsInline = true; m.disableRemotePlayback = true;
+      m.setAttribute('playsinline', ''); m.setAttribute('data-mirror', '');
+      const ms = new MMS(); mine.add(ms);
+      m.src = URL.createObjectURL(ms);
+      const sb = new EventTarget(), q = [], st = { timestampOffset: 0, appendWindowStart: 0, appendWindowEnd: Infinity, mode: 'segments' };
+      let msb = null, pending = 0; // pending：還沒 updateend 的 append/remove 數，對 YouTube 就是 updating
+      const fire = (n) => { const e = new Event(n); sb.dispatchEvent(e); const h = sb['on' + n]; if (typeof h === 'function') h.call(sb, e); };
+      const idle = () => msb && !msb.updating && !q.length;
+      const pump = () => { while (msb && !msb.updating && q.length) { const op = q.shift(); try { op(); } catch (e) { log('影像元素：' + e.name); if (op.upd) { pending = Math.max(0, pending - 1); fire('error'); fire('updateend'); } } } };
+      const later = (op) => { if (idle()) { try { op(); } catch (e) { /* 影像元素的錯不影響聲音 */ } } else { q.push(op); pump(); } };
+      const upd = (op) => { // append/remove：閒著就直接做（例外照丟給 YouTube，例如容量滿），忙就排隊
+        if (idle()) { op(); pending++; return; }
+        op.upd = true; q.push(op); pending++; pump();
+      };
+      ms.addEventListener('sourceopen', () => {
+        msb = origAdd.call(ms, type);
+        for (const k of ['mode', 'timestampOffset', 'appendWindowStart', 'appendWindowEnd']) try { if (msb[k] !== st[k]) msb[k] = st[k]; } catch (e) { /* 同上 */ }
+        msb.addEventListener('update', () => fire('update'));
+        msb.addEventListener('error', () => fire('error'));
+        msb.addEventListener('abort', () => fire('abort'));
+        msb.addEventListener('updateend', () => { pending = Math.max(0, pending - 1); fire('updateend'); pump(); });
+        pump();
+      });
+      m.addEventListener('error', () => { mir.broken = true; log('影像元素出錯：只剩聲音'); });
+      sb.appendBuffer = (d) => upd(() => msb.appendBuffer(d));
+      sb.remove = (a, b) => upd(() => msb.remove(a, b));
+      sb.abort = () => { q.length = 0; pending = 0; if (msb && msb.updating) msb.abort(); };
+      sb.changeType = (t) => later(() => msb.changeType(t));
+      Object.defineProperties(sb, {
+        updating: { get: () => pending > 0 },
+        buffered: { get: () => (msb ? msb.buffered : NONE) },
+        audioTracks: { value: [] }, videoTracks: { value: [] }, textTracks: { value: [] },
+      });
+      for (const k of Object.keys(st)) Object.defineProperty(sb, k, { get: () => st[k], set: (x) => { st[k] = x; later(() => { msb[k] = x; }); } });
+      mir.m = m; mir.broken = false;
+      log('影像元素：已建立（' + type.split(';')[0] + '）');
+      return { sb, ms, later };
+    }
+    // 跟著主元素：位置、播放／暫停、速度、時間（差超過 0.2 秒就對齊；對齊只讓畫面頓一下，聲音不受影響）
+    setInterval(() => {
+      const m = mir.m, v = mainVideo();
+      if (!m || mir.broken || !v) return;
+      if (m.previousSibling !== v) v.after(m);
+      const cs = v.getAttribute('style') || '';
+      if (m.dataset.cs !== cs) { m.dataset.cs = cs; m.setAttribute('style', cs + ';pointer-events:none'); m.className = v.className; }
+      if (document.hidden) return;
+      if (v.paused) { if (!m.paused) m.pause(); } else if (m.paused && m.readyState >= 2) m.play().catch(() => {});
+      if (m.playbackRate !== v.playbackRate) m.playbackRate = v.playbackRate;
+      if (m.readyState >= 1 && !m.seeking && Math.abs(m.currentTime - v.currentTime) > 0.2) m.currentTime = v.currentTime;
+    }, 250);
+  })();
+  document.addEventListener('playing', (e) => { if (isMain(e.target) && (away() || mirrorOk())) videoOff(away() ? '背景開播' : '畫面交給影像元素'); }, true);
   document.addEventListener('play', (e) => { if (isMain(e.target) && !away()) videoOn('按播放'); }, true);
   document.addEventListener('seeking', (e) => { if (isMain(e.target) && !away()) videoOn('拖進度'); }, true);
 
