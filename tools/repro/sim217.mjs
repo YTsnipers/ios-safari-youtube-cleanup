@@ -1,6 +1,6 @@
-// 聲音分流（cyt-audio）「當使用者」實驗：真 m.youtube.com（MSE 分開音訊／視訊 SourceBuffer）+ iOS 手勢限制模擬 + 假 Vinegar（隔離環境暫停別的媒體）
+// 聲音分流（audio 模組）「當使用者」實驗：真 m.youtube.com（MSE 分開音訊／視訊 SourceBuffer）+ iOS 手勢限制模擬 + 假 Vinegar（隔離環境暫停別的媒體）
 // 切走：離焦 → 系統只暫停 <video>（iOS 對 Audio 類型不設背景限制）→ 變背景。量 <audio> 有沒有斷。
-// 用法：node sim217.mjs cyt-play.user.js cyt-audio.user.js；IPHONE=1 模擬 iPhone（沒有 window.MediaSource／SourceBuffer，只有 ManagedMediaSource）
+// 用法：node sim217.mjs ../../userscripts/clean-youtube-v3.0.user.js；IPHONE=1 模擬 iPhone（沒有 window.MediaSource／SourceBuffer，只有 ManagedMediaSource）
 import { webkit, devices } from 'playwright';
 import fs from 'fs';
 const scripts = process.argv.slice(2).map((f) => fs.readFileSync(f, 'utf8')); // 可給多支腳本，照順序注入
@@ -54,6 +54,11 @@ check('S1 切走／切回 6 次（3 次 pause 比 blur 先到）：<audio> 0 次
 await w(4000); s = await st();
 check('D1 切回 5 秒後畫面跟聲音差 < 0.35 秒', Math.abs(s.v.t - s.a.t) < 0.35, s);
 check('V1 假 Vinegar 碰不到 <audio>（不在網頁裡）', (await p.evaluate(() => window.__vinegarHits)) === 0, await p.evaluate(() => window.__vinegarHits));
+// 點畫面叫出控制列（沒暫停）→ 0.2 秒內切桌面 → 系統暫停不可被當成「點擊暫停」（Neon 審查 2）
+await p.touchscreen.tap(r.x, r.y); await w(200);
+await p.evaluate(() => { window.__m = window.__mon(); window.__leave(); }); await w(2500); s = await st(); s2 = await p.evaluate(() => window.__m());
+await p.evaluate(() => window.__back()); await w(800);
+check('T1 點畫面後 0.2 秒內切桌面 → 畫面續播、聲音沒停', !s.v.paused && !s.a.paused && s2.pauses === 0, { s, mon: s2 });
 // 使用者在 Vinegar 介面按暫停（隔離環境的 pause，腳本攔不到）→ 0.3 秒內切桌面 → 不准自己又播
 await p.touchscreen.tap(r.x, r.y + 60); await p.evaluate(() => window.__np(document.querySelector('#movie_player video'))); await w(300);
 await p.evaluate(() => window.__leave()); await w(2500); s = await st();
@@ -76,6 +81,10 @@ const okLock = s.v.paused && s.a.paused;
 await p.evaluate(() => window.__npl(window.__cytAudio.au)); await w(1200); s2 = await st();
 await p.evaluate(() => window.__back()); await w(800);
 check('C4 鎖屏按暫停／播放（作用在 <audio>）→ 畫面跟著', okLock && !s2.v.paused && !s2.a.paused, { pause: s, play: s2 });
+// 前景、影片暫停時用耳機／媒體鍵按播放（iOS 直接播 <audio>）→ 畫面跟著播（Neon 審查 3）
+await mp('pauseVideo'); await w(800);
+await p.evaluate(() => window.__npl(window.__cytAudio.au)); await w(1500); s = await st();
+check('H1 前景耳機按播放（作用在 <audio>）→ 畫面跟著播', !s.v.paused && !s.a.paused, s);
 await mp('loadVideoById', VID2); await w(9000); s = await st();
 check('N1 換下一首 → 分流重建、聲音接著播', !s.a.paused && !s.a.muted && s.v.realMuted && !s.v.paused && Math.abs(s.a.t - s.v.t) < 0.5, s);
 await p.evaluate(() => window.__leave()); await w(1500);

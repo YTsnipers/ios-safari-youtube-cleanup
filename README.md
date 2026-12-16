@@ -8,34 +8,40 @@ A working setup for watching YouTube in **iPhone Safari** without Shorts, sponso
 
 | Goal | Tool | Status |
 |---|---|---|
-| Hide Shorts (home, search, bottom tab) | [`cyt-ui-v3.0.user.js`](userscripts/cyt-ui-v3.0.user.js) via the free **Userscripts** app | Verified on device |
-| Hide the sponsored card on the home feed | `cyt-ui` | Verified on device (single observation) |
-| Search results no longer spin forever | `cyt-ui` (fix is in v2.1+) | Reproduced on Mac, confirmed on device |
-| Background playback that keeps the picture (switching apps, locking) | [`cyt-play-v3.0.user.js`](userscripts/cyt-play-v3.0.user.js) + **Vinegar** (the new one, not Classic; paid, about US$1.99, check the App Store) | v2.11 verified on device; one short hitch when leaving |
-| Sound never stops on leaving or returning (zero hitch) | [`cyt-audio-v3.0.user.js`](userscripts/cyt-audio-v3.0.user.js) (experimental: sound plays from an `<audio>` that is not in the page, see below) | Mac simulation: 6 switches, 0 pauses (with a fake Vinegar); **not verified on device** |
-| Albums and Mixes advance to the next track (also in background) | Vinegar setting **Autoplay Next Video**; `cyt-play` only presses play when the next track loads but does not start in background | Verified on device |
-| Starts playing after a reload | `cyt-play`: starts muted, calls play() directly if YouTube did not start; first tap turns sound on. iOS does not allow audible playback on a fresh page before a tap; in Low Power Mode even muted playback needs a tap | v2.16 verified on device |
+| Hide Shorts (home, search, bottom tab) | [`clean-youtube-v3.0.user.js`](userscripts/clean-youtube-v3.0.user.js) (`ui` module) via the free **Userscripts** app | Verified on device |
+| Hide the sponsored card on the home feed | same script (`ui`) | Verified on device (single observation) |
+| Search results no longer spin forever | same script (`ui`, fix is in v2.1+) | Reproduced on Mac, confirmed on device |
+| Background playback that keeps the picture (switching apps, locking) | `play` module + **Vinegar** (the new one, not Classic; paid, about US$1.99, check the App Store) | v2.11 verified on device; one short hitch when leaving |
+| Sound never stops on leaving or returning (zero hitch) | `audio` module (experimental: sound plays from an `<audio>` that is not in the page, see below) | Mac simulation: 6 switches, 0 pauses (with a fake Vinegar); **not verified on device** |
+| Albums and Mixes advance to the next track (also in background) | Vinegar setting **Autoplay Next Video**; the `play` module only presses play when the next track loads but does not start in background | Verified on device |
+| Starts playing after a reload | `play` module: starts muted, calls play() directly if YouTube did not start; first tap turns sound on. iOS does not allow audible playback on a fresh page before a tap; in Low Power Mode even muted playback needs a tap | v2.16 verified on device |
 | Remove the "Open in the YouTube app" banner | **Uninstall (offload) the YouTube app.** No script can do it. | Verified on device |
 
 ### Install
 
 1. Install **Userscripts** from the App Store, enable it in Settings → Apps → Safari → Extensions, allow `youtube.com`.
-2. In the Userscripts app choose a directory under **On My iPhone** (not iCloud) and copy `cyt-ui`, `cyt-play` and `cyt-audio` into it (AirDrop or Files). **Delete the old `clean-youtube-v2.*.user.js`** (it duplicates `cyt-play` and conflicts with `cyt-audio`). The three scripts are independent; you can switch any of them off in the Userscripts app.
+2. In the Userscripts app choose a directory under **On My iPhone** (not iCloud) and copy `clean-youtube-v3.0.user.js` into it (AirDrop or Files) and **delete older versions** (if two copies run, the second one's playback module disables itself).
 3. Open `m.youtube.com`. The bottom **Shorts** tab disappears when the script is active.
 4. Install **Vinegar**, enable only **Vinegar** in Safari extensions (turn off Vinegar Classic), and turn on **Autoplay Next Video** in its settings.
 5. Optional: offload the YouTube app (Settings → General → iPhone Storage → YouTube → Offload App) to get rid of the banner.
 
-## What each script does (v3.0)
+## What each module does (v3.0)
 
-| Script | Does | If you switch it off |
+The top of the script has one switch line; the three modules are independent:
+
+```js
+const CYT = { ui: true, play: true, audio: true };
+```
+
+| Module | Does | If set to false |
 |---|---|---|
-| `cyt-ui` | Shorts, sponsored cards, search spinner | UI goes back to stock; playback unaffected |
-| `cyt-play` | background resume, background next track, autoplay after reload, log box | background playback gets paused; `cyt-audio` log lines are not shown |
-| `cyt-audio` | audio split (zero hitch, experimental) | back to v2.16 behaviour: one hitch when leaving, everything else the same |
+| `ui` | Shorts, sponsored cards, search spinner | UI goes back to stock; playback unaffected |
+| `play` | background resume, background next track, autoplay after reload, log box | background playback gets paused; `audio` log lines are not shown |
+| `audio` | audio split (zero hitch, experimental) | back to v2.16 behaviour: one hitch when leaving, everything else the same |
 
-**Debugging:** when something breaks, switch off `cyt-audio` first. If the problem goes away, the split caused it; if not, it is `cyt-play` or Vinegar.
+**Debugging:** when something breaks, open the script in the Userscripts app, change `audio: true` to `audio: false`, save and reload. If the problem goes away, the split caused it; if not, it is the `play` module or Vinegar.
 
-## How the audio split works (cyt-audio)
+## How the audio split works (audio module)
 
 iOS classes a `<video>` that has both a picture and sound as "video+audio": it is paused in the background, and its sound breaks when the picture is rebuilt on return. A muted `<video>` and a plain `<audio>` are not restricted this way (the old Vinegar Classic "Audio Only" mode was gap-free because the element had no picture at all).
 
@@ -46,7 +52,7 @@ iOS classes a `<video>` that has both a picture and sound as "video+audio": it i
 5. If the `<audio>` is paused from outside while in the foreground, the video keeps playing and the sound is restarted; the 3rd time within 10 s turns the split off and sound goes back to the `<video>`.
 6. If picture and sound drift more than 0.3 s, the picture jumps to the sound position (at most once every 3 s).
 
-Log lines (bottom-left box; `cyt-audio` lines start with 「［聲］」):
+Log lines (bottom-left box; `audio` module lines start with 「［聲］」):
 
 | Log | Meaning |
 |---|---|

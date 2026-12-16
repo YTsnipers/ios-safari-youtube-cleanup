@@ -8,34 +8,40 @@
 
 | 目標 | 工具 | 狀態 |
 |---|---|---|
-| 隱藏 Shorts（首頁、搜尋、底部分頁） | 免費的 **Userscripts** App 跑 [`cyt-ui-v3.0.user.js`](userscripts/cyt-ui-v3.0.user.js) | 手機實測有效 |
-| 隱藏首頁贊助商卡片 | `cyt-ui` | 手機實測有效（只看過一次） |
-| 搜尋結果不再一直轉圈 | `cyt-ui`（v2.1 起修正） | Mac 重現、手機確認 |
-| 保留畫面的背景播放（切 App、鎖屏不停） | [`cyt-play-v3.0.user.js`](userscripts/cyt-play-v3.0.user.js) ＋ **Vinegar**（新版，不是 Classic；付費約 US$1.99，請以 App Store 為準） | v2.11 手機實測有效；切走時有一次短暫頓挫 |
-| 切走／切回聲音不停（零頓挫） | [`cyt-audio-v3.0.user.js`](userscripts/cyt-audio-v3.0.user.js)（實驗，聲音改走不在網頁裡的 `<audio>`，見下方） | Mac 模擬 6 次切換 0 次停頓（含假 Vinegar）；**手機未驗證** |
-| 專輯／合輯自動下一首（含背景） | Vinegar 設定開 **Autoplay Next Video**；`cyt-play` 只在背景下一首沒開播時補按 | 手機實測有效 |
-| 重新整理後自己開始播 | `cyt-play`：靜音起播，YouTube 沒開播時再直接播一次；第一次點畫面開聲音。iOS 不准新頁面沒點過就有聲播放；低耗電模式下連靜音起播都要先點 | v2.16 手機實測有效 |
+| 隱藏 Shorts（首頁、搜尋、底部分頁） | 免費的 **Userscripts** App 跑 [`clean-youtube-v3.0.user.js`](userscripts/clean-youtube-v3.0.user.js)（`ui` 模組） | 手機實測有效 |
+| 隱藏首頁贊助商卡片 | 同一支（`ui`） | 手機實測有效（只看過一次） |
+| 搜尋結果不再一直轉圈 | 同一支（`ui`，v2.1 起修正） | Mac 重現、手機確認 |
+| 保留畫面的背景播放（切 App、鎖屏不停） | `play` 模組 ＋ **Vinegar**（新版，不是 Classic；付費約 US$1.99，請以 App Store 為準） | v2.11 手機實測有效；切走時有一次短暫頓挫 |
+| 切走／切回聲音不停（零頓挫） | `audio` 模組（實驗，聲音改走不在網頁裡的 `<audio>`，見下方） | Mac 模擬 6 次切換 0 次停頓（含假 Vinegar）；**手機未驗證** |
+| 專輯／合輯自動下一首（含背景） | Vinegar 設定開 **Autoplay Next Video**；`play` 模組只在背景下一首沒開播時補按 | 手機實測有效 |
+| 重新整理後自己開始播 | `play` 模組：靜音起播，YouTube 沒開播時再直接播一次；第一次點畫面開聲音。iOS 不准新頁面沒點過就有聲播放；低耗電模式下連靜音起播都要先點 | v2.16 手機實測有效 |
 | 去掉「Open in the YouTube app」橫幅 | **卸載（Offload）YouTube App**。腳本做不到 | 手機實測有效 |
 
 ### 安裝
 
 1. 從 App Store 安裝 **Userscripts**，到 設定 → App → Safari → 延伸功能 啟用並允許 `youtube.com`。
-2. 在 Userscripts App 選一個放在「**在我的 iPhone 上**」的資料夾（不要放 iCloud），把 `cyt-ui`、`cyt-play`、`cyt-audio` 三支放進去（AirDrop 或 Files），**刪掉舊的 `clean-youtube-v2.*.user.js`**（舊版和 `cyt-play` 重複，和 `cyt-audio` 會互相干擾）。三支各自獨立，可以在 Userscripts App 裡單獨關掉任何一支。
+2. 在 Userscripts App 選一個放在「**在我的 iPhone 上**」的資料夾（不要放 iCloud），把 `clean-youtube-v3.0.user.js` 放進去（AirDrop 或 Files），**刪掉舊版**（同時開兩份，第二份的播放模組會自己停用）。
 3. 開 `m.youtube.com`。腳本生效時，底部的 **Shorts** 分頁會消失。
 4. 安裝 **Vinegar**，在 Safari 延伸功能只開 **Vinegar**（關掉 Vinegar Classic），設定開 **Autoplay Next Video**。
 5. 選用：卸載 YouTube App（設定 → 一般 → iPhone 儲存空間 → YouTube → 卸載 App），橫幅就不會出現。
 
-## 三支腳本各管什麼（v3.0）
+## 三個模組各管什麼（v3.0）
 
-| 腳本 | 管什麼 | 關掉它會怎樣 |
+腳本開頭有一行開關，三個模組各自獨立：
+
+```js
+const CYT = { ui: true, play: true, audio: true };
+```
+
+| 模組 | 管什麼 | 改成 false 會怎樣 |
 |---|---|---|
-| `cyt-ui` | Shorts、贊助商卡片、搜尋轉圈 | 介面回到原樣，播放不受影響 |
-| `cyt-play` | 背景續播、背景下一首、重新整理自動播放、日誌框 | 背景會被暫停；`cyt-audio` 的日誌也看不到 |
-| `cyt-audio` | 聲音分流（零頓挫，實驗） | 回到 v2.16 行為：切走時頓挫一次，其他照常 |
+| `ui` | Shorts、贊助商卡片、搜尋轉圈 | 介面回到原樣，播放不受影響 |
+| `play` | 背景續播、背景下一首、重新整理自動播放、日誌框 | 背景會被暫停；`audio` 的日誌也看不到 |
+| `audio` | 聲音分流（零頓挫，實驗） | 回到 v2.16 行為：切走時頓挫一次，其他照常 |
 
-**排查方式**：出問題先在 Userscripts App 關掉 `cyt-audio`。問題消失＝分流造成；還在＝`cyt-play` 或 Vinegar。
+**排查方式**：出問題先在 Userscripts App 打開腳本，把 `audio: true` 改成 `audio: false`，存檔、重新整理。問題消失＝分流造成；還在＝`play` 模組或 Vinegar。
 
-## 聲音分流（cyt-audio）怎麼運作
+## 聲音分流（audio 模組）怎麼運作
 
 iOS 把有畫面又有聲音的 `<video>` 歸為「影音」類型：進背景就被暫停，回前景重建畫面時聲音也斷。靜音的 `<video>` 和純聲音的 `<audio>` 不受這條限制（舊 Vinegar Classic 的「只播音訊」不卡，就是因為整個元素沒有畫面）。
 
@@ -46,7 +52,7 @@ iOS 把有畫面又有聲音的 `<video>` 歸為「影音」類型：進背景�
 5. 前景時 `<audio>` 被外部暫停：影片不停，聲音補播；10 秒內第 3 次就關掉分流、改回 `<video>` 出聲。
 6. 畫面和聲音差超過 0.3 秒，就把畫面跳到聲音的位置（3 秒最多一次）。
 
-日誌對照（左下角框；`cyt-audio` 的行開頭是「［聲］」）：
+日誌對照（左下角框；`audio` 模組的行開頭是「［聲］」）：
 
 | 日誌 | 意思 |
 |---|---|

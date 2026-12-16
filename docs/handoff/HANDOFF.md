@@ -13,14 +13,15 @@ iPhone Safari m.youtube.com + Userscripts App + **新版 Vinegar**（非 Classic
 | 背景播放、背景下一首 | v2.11 實機 OK |
 | 重新整理自動播放（規則 3） | v2.16 實機 OK（使用者回報） |
 | v2.17 音訊分流 | **實機失敗**：按播放又自己停（乒乓）、重新整理自動播放壞、暫停後切走自己播。推定原因：`<audio>` 在 DOM 裡，被 Vinegar（隔離環境，腳本攔不到）暫停 → 腳本的 au-pause 連動 `v.pause()` |
-| v3.0 結構 | 拆三支：`cyt-ui`（介面）、`cyt-play`（v2.16 播放邏輯＋點擊判斷暫停）、`cyt-audio`（分流，實驗）。關 `cyt-audio`＝v2.16 行為 |
+| v3.0 結構 | 單一檔 `clean-youtube-v3.0.user.js`，三個模組 `ui`／`play`（v2.16 播放邏輯＋點擊判斷暫停）／`audio`（分流，實驗），開頭 `const CYT = {…}` 開關。`audio: false`＝v2.16 行為 |
 | v3.0 分流改動 | `<audio>` 不進 DOM；前景被外部暫停只補播、不碰影片，10 秒 3 次退回；使用者暫停用點擊判斷（修「暫停後切走自己播」）；原地點一下的 touchend 也算手勢（點 `<video>` 叫控制列時 YouTube 吃掉 click） |
-| 測試 | sim217（含假 Vinegar）15/15、`IPHONE=1` 15/15、t215 23/23、sim216 6/6；舊 v2.17 在假 Vinegar 下 4/15（重現實機乒乓） |
-| 手機上的檔 | `~/Downloads/cyt-{ui,play,audio}-v3.0.user.js` |
+| 測試 | sim217（含假 Vinegar）17/17、`IPHONE=1` 17/17、t215 23/23（E2 偶發失敗 1/4，依賴真實播放清單換頁時機）、sim216 6/6；`audio: false` 時 t215 23/23、sim216 6/6；舊 v2.17 在假 Vinegar 下 4/15（重現實機乒乓）；T1／H1 在 Neon 修正前版本失敗（確認測試抓得到） |
+| 審查 | Neon（agy deep）v3.0：4 項全修（點擊手勢補解鎖 `<video>`、點擊視窗離焦／開播清除、前景耳機播放畫面跟上、退回時清外部暫停計數）。原文 `docs/handoff/v30_review_agy.md` |
+| 手機上的檔 | `~/Downloads/clean-youtube-v3.0.user.js` |
 
 ## 下一步
 1. 等使用者實機回報 v3.0：
-   - 乒乓還在 → 先關 `cyt-audio` 看是否消失；看日誌「暫停（系統／JS／點擊）」
+   - 乒乓還在 → 把 `audio` 改 false 看是否消失；看日誌「暫停（系統／JS／點擊）」
    - 「［聲］⚠ 沒抓到音訊 SourceBuffer」→ YouTube 的 MSE 不在主頁面
    - 「［聲］⚠ 分流關閉：<audio> 錯誤」→ ManagedMediaSource 不給接沒進 DOM 的 `<audio>`：改用隱藏 `<video>` 當載體
    - 「［聲］聲音被外部暫停」頻繁 → 有人連沒進 DOM 的元素都能停（可能是 iOS Now Playing 搶焦點）
