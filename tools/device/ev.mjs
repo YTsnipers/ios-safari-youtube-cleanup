@@ -26,5 +26,5 @@ async function go() {
   console.log(r.error ? 'ERR ' + JSON.stringify(r.error) : v && 'value' in v ? (typeof v.value === 'string' ? v.value : JSON.stringify(v.value, null, 1)) : JSON.stringify(r.result));
   ws.close(); process.exit(0);
 }
-ws.onopen = () => setTimeout(() => { if (!target) go(); }, 800); // 舊 iOS 沒有 Target 層
+ws.onopen = () => setTimeout(() => { if (!target) go(); }, 3000); // 舊 iOS 沒有 Target 層
 setTimeout(() => { console.error('逾時'); process.exit(2); }, 10000);

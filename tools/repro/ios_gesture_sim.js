@@ -1,6 +1,7 @@
 // 在 Mac WebKit 模擬 iOS 的有聲播放限制（MediaElementSession: RequireUserGestureForAudioRateChange）：
 // 沒有使用者手勢時，有聲 play() 被拒（NotAllowedError）、播放中被取消靜音會暫停。靜音播放不受限。
 (() => {
+  if (window.top !== window) return; // 只模擬最上層頁面（腳本借用的隱藏 iframe 不算）
   const gesture = () => navigator.userActivation && navigator.userActivation.isActive;
   const unlocked = new WeakSet(); // WebKit：元素在手勢中播過或取消靜音後，限制解除
   const play = HTMLMediaElement.prototype.play;
