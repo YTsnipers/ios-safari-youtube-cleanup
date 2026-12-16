@@ -186,6 +186,20 @@ const CHECKS = {
     const s = (await until(() => { const x = A(q); return x.id !== id0 && !x.p && x.ct > 1 && x.pic.ok && x; }, 25000, 500)) || A(q);
     record(6, '播完自動下一首、畫面跟上', s.id !== id0 && !s.p && s.pic.ok, `換曲${s.id !== id0 ? '✓' : '✗'} ${s.p ? '暫停' : '在播'} t=${s.ct.toFixed(1)} 亮${s.pic.avg} 差${s.pic.drift}`);
   },
+  // 7. 重新整理後沒點就切走（使用者 2026-12-16 定：照樣靜音自動播、不加提示，他自己點開聲音）
+  // iOS 不准沒點過的頁面有聲播放（實機：背景硬開聲音當場被系統暫停）。要守住的是：切走 10 秒回來影片還在播、點一下就有聲
+  async 7() {
+    ev(`window.__oldPage=1; sessionStorage.removeItem('cyt-log'); setTimeout(()=>location.reload(),100), 'r'`);
+    await sleep(800);
+    await until(() => A(`window.__oldPage?null:!!a.v()&&!a.v().paused&&a.v().currentTime>0.5`), 9000);
+    const t0 = A(`a.v().currentTime`);
+    leave(); await sleep(10000); back(); await sleep(1500);
+    const s = A(`{p:a.v().paused,m:a.v().muted,ct:a.v().currentTime}`);
+    Ag(`a.unmute()`); await sleep(1500);
+    const u = A(`{p:a.v().paused,m:a.v().muted}`);
+    record(7, '重新整理後沒點就切走 10 秒：回來還在播、點一下有聲', !s.p && s.ct > t0 + 8 && !u.p && !u.m,
+      `回來${s.p ? '暫停' : '在播'}${s.m ? '（靜音）' : ''} 走了${(s.ct - t0).toFixed(1)}s｜點後${u.p ? '暫停' : '在播'}${u.m ? '靜音' : '有聲'}`);
+  },
 };
 
 const only = process.argv[2] ? process.argv[2].split(',') : Object.keys(CHECKS);
