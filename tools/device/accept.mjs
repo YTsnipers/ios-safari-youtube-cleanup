@@ -49,7 +49,16 @@ const GUARD = `(()=>{if(window.__accT===undefined){window.__accT=0;addEventListe
 // 相關影片縮圖才可以點；YouTube 的「在 App 開啟」按鈕也是 /watch?v= 連結，點到會跳 App Store（曾經發生）
 const SAFE_LINK = `x=>x.matches('ytm-media-item a.media-item-thumbnail-container[href*="/watch?v="]')&&!x.closest('#movie_player,ytm-button-renderer,[class*="open-app"],[class*="app-promo"]')&&!/itunes|apps\\.apple|intent:|vnd\\.youtube/.test(x.href)`;
 const results = [];
-function record(id, name, pass, detail) { results.push({ id, name, pass, detail }); console.log(`${pass ? 'PASS' : 'FAIL'}  ${id}. ${name}  ${detail}`); }
+// 已知例外：照量、照印，但不擋交付。每筆要有理由、使用者核准日、到期日；過期自動恢復成會擋。
+// 只豁免「量到了但太慢」，量不到（點不到、出錯）照樣擋。
+const KNOWN = {
+  2: { why: 'YouTube 伺服器端廣告倒數＋首段下載，腳本端改不動（實測 0.4～1.6s，廣告時段 5s）', approved: '2026-12-16 使用者核准', expires: '2027-03-16' },
+};
+const waived = (r) => { const k = KNOWN[r.id]; return !r.pass && r.timing && k && new Date().toISOString().slice(0, 10) < k.expires; };
+function record(id, name, pass, detail, timing = false) {
+  const r = { id, name, pass, detail, timing }; results.push(r);
+  console.log(`${pass ? 'PASS' : waived(r) ? 'KNOWN' : 'FAIL'}  ${id}. ${name}  ${detail}${waived(r) ? `  〔已知例外：${KNOWN[id].why}；${KNOWN[id].approved}，${KNOWN[id].expires} 到期〕` : ''}`);
+}
 
 async function ensurePlaying() {
   const s = A(`{p:a.v().paused,m:a.v().muted}`);
@@ -88,7 +97,8 @@ const CHECKS = {
       pics.push(A(`a.pic()`));
     }
     const ok = times.every((t) => t >= 0 && t <= 300);
-    record(2, '點新影片開始播放 ≤ 300ms（3 次）', ok, `耗時 ${times.join('/')}ms`);
+    // 三次都量到（只是慢）才算已知例外；有一次量不到（空白或 -1）照樣擋
+    record(2, '點新影片開始播放 ≤ 300ms（3 次）', ok, `耗時 ${times.map((t) => t ?? '量不到').join('/')}ms`, times.every((t) => typeof t === 'number' && t >= 0));
     record('2b', '點新影片後畫面跟上', pics.every((p) => p.ok), pics.map((p) => `亮度${p.avg}差${p.drift}`).join(' / '));
   },
   // 3. 切桌面／切回：聲音不斷、第一次離開不暫停、切回 0.5 秒內畫面在動
@@ -185,6 +195,7 @@ for (const k of only) {
   try { await CHECKS[k](); } catch (e) { record(k, '執行失敗', false, String(e.message || e).slice(0, 200)); }
   try { if (!guard(`第 ${k} 項`)) break; } catch (e) { record('S', '查 Safari 狀態失敗', false, String(e.message || e).slice(0, 200)); break; }
 }
-const fail = results.filter((r) => !r.pass);
-console.log(`\n${results.length - fail.length}/${results.length} 通過`);
+const fail = results.filter((r) => !r.pass && !waived(r));
+const known = results.filter(waived).length;
+console.log(`\n${results.length - fail.length - known}/${results.length} 通過${known ? `，${known} 項已知例外不擋` : ''}`);
 process.exit(fail.length ? 1 : 0);

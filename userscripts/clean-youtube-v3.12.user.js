@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Clean YouTube
 // @namespace    https://github.com/YTsnipers
-// @version      3.11
+// @version      3.12
 // @description  Hide Shorts and the app banner; keep playing in background (with Vinegar) without pausing on switch-away/back; autoplay within ~1s of load
 // @match        https://m.youtube.com/*
 // @match        https://www.youtube.com/*
@@ -11,8 +11,7 @@
 
 // ===== 開關：出問題時把懷疑的模組改成 false，存檔後重新整理 =====
 //   ui    ：隱藏 Shorts、贊助商卡片、修搜尋轉圈
-//   play  ：載入時讓影片免疫切背景暫停、重新整理自動播放、切走被系統暫停時補播（後備）、背景下一首補播、左下角日誌
-// （v3.0 的「聲音分流」已移除：WebKit 會暫停頁面隱藏時靜音的影片，分流在 iPhone 上不可能成立）
+//   play  ：聲音、畫面拆兩個元素（切換不卡）、載入時免疫切背景暫停、重新整理自動播放、切走被系統暫停時補播（後備）、背景下一首補播、日誌
 { // 區塊包住：CYT 不外洩成全域
 const CYT = { ui: true, play: true };
 
@@ -58,7 +57,7 @@ CYT.ui && (function () {
 
 
 // ===== 模組 2：背景續播 =====
-// 分工：畫面與「下一首」交給 Vinegar；本模組只補「第一次切走被系統暫停」這一下，其餘照沒裝腳本的原生行為。
+// 分工：控制列與「下一首」交給 Vinegar；本模組負責切換不中斷（規則 1、3、5）與背景下一首補播（規則 2）。
 // WebKit 機制（PlatformMediaSession／MediaElementSession 原始碼）：
 //   ① App 進背景：沒有「中斷紀錄」的有聲影片被系統暫停，留下一筆中斷紀錄；回前景時清掉這筆並自動續播（＝切回那一下卡）。
 //   ② 頁面變隱藏那一刻影片若是「靜音或暫停」：再記一筆。這筆在切回時「影片有聲在播」就不會被清，
@@ -72,8 +71,7 @@ CYT.ui && (function () {
 CYT.play && (function () {
   'use strict';
   if (location.hostname !== 'm.youtube.com') return;
-  const VERSION = '3.11';
-  const DEBUG = true; // 左下角顯示最近事件，手機測試用；確認正常後改 false
+  const VERSION = '3.12';
   // 冪等：同一頁只跑一份（例如舊版沒刪、或注入兩次）；第二份若再改寫 visibilityState 會讀到假值而失效
   if (window.__cytBg) return console.warn('[cyt] 已有 ' + window.__cytBg + ' 在跑，' + VERSION + ' 不啟動');
   window.__cytBg = VERSION;
@@ -84,23 +82,26 @@ CYT.play && (function () {
   const MAX_KICKS = 3;        // 補按失敗時最多重試幾次（成功一次就停，避免跟 iOS 或 Vinegar 互搶）
   const AUTOSTART_GIVEUP = 12000; // 新開／重新整理的觀看頁：這段時間內還沒在播就放棄並寫原因
 
-  // ---- 可觀測性：左下角日誌（毫秒），跨換頁保留在 sessionStorage ----
+  // ---- 可觀測性：日誌（毫秒）一直記錄、跨換頁保留在 sessionStorage（接線用 __cyt.lines 讀，驗收靠它）----
+  // 左下角平常不顯示；有報錯（⚠ 開頭、出錯、失敗、放棄）才跳出最近幾行，8 秒後收起
+  const BAD = /⚠|出錯|失敗|放棄/;
   let lines = [];
   try { lines = JSON.parse(sessionStorage.getItem('cyt-log') || '[]'); } catch (e) {}
-  let badge = null;
+  let badge = null, badgeTimer = 0;
   function log(msg) {
-    if (!DEBUG) return;
     const d = new Date();
     lines.push(d.toTimeString().slice(0, 8) + '.' + String(d.getMilliseconds()).padStart(3, '0') + ' ' + msg);
     if (lines.length > 60) lines.shift();
     try { sessionStorage.setItem('cyt-log', JSON.stringify(lines)); } catch (e) {}
-    if (!document.body) return;
+    if (!BAD.test(msg) || !document.body) return;
     if (!badge || !badge.isConnected) {
       badge = document.createElement('div');
       badge.style.cssText = 'position:fixed;left:2px;bottom:56px;z-index:2147483647;max-width:72vw;font:9px/1.3 -apple-system,monospace;color:#fff;background:rgba(0,0,0,.7);padding:2px 4px;border-radius:3px;pointer-events:none;white-space:pre-wrap';
       document.body.appendChild(badge);
     }
-    badge.textContent = lines.slice(-14).join('\n');
+    badge.textContent = lines.slice(-6).join('\n');
+    badge.style.display = '';
+    clearTimeout(badgeTimer); badgeTimer = setTimeout(() => { badge.style.display = 'none'; }, 8000);
   }
 
   const now = () => Date.now();
@@ -137,8 +138,8 @@ CYT.play && (function () {
   let tapAt = 0, tx = 0, ty = 0;
   window.addEventListener('touchstart', (e) => { const t = e.touches[0]; if (t) { tx = t.clientX; ty = t.clientY; } }, { capture: true, passive: true });
   // 原地點一下的 touchend 也算手勢：點 <video> 叫出控制列時 YouTube 吃掉 click，只剩 touchend（捲動結束的 touchend 不算）
-  window.addEventListener('touchend', (e) => { const t = e.changedTouches[0]; if (e.isTrusted && t && Math.abs(t.clientX - tx) < 10 && Math.abs(t.clientY - ty) < 10) { tapAt = now(); firstTap(); tapVideo(e); } }, { capture: true, passive: true });
-  window.addEventListener('click', (e) => { if (e.isTrusted) { tapAt = now(); firstTap(); tapVideo(e); } }, true);
+  window.addEventListener('touchend', (e) => { const t = e.changedTouches[0]; if (e.isTrusted && t && Math.abs(t.clientX - tx) < 10 && Math.abs(t.clientY - ty) < 10) { tapAt = now(); firstTap(); } }, { capture: true, passive: true });
+  window.addEventListener('click', (e) => { if (e.isTrusted) { tapAt = now(); firstTap(); } }, true);
   const byTap = () => now() - tapAt < JS_PAUSE_WINDOW;
   const bySystem = (v) => now() - (jsPauseAt.get(v) || 0) > JS_PAUSE_WINDOW && !byTap();
 
@@ -194,11 +195,11 @@ CYT.play && (function () {
     log('暫停（' + (p.sys ? '系統' : byTap() ? '點擊' : 'JS') + '）');
   }, true);
   // 捕獲階段會收到頁面內元素（搜尋框、按鈕）的 focus/blur，只算 window 本身的
-  window.addEventListener('blur', (e) => { if (e.target !== window) return; tapAt = 0; blurAt = now(); markLeave(); check('離焦'); videoOff('離焦'); log('離開焦點'); }, true);
+  window.addEventListener('blur', (e) => { if (e.target !== window) return; tapAt = 0; blurAt = now(); markLeave(); check('離焦'); log('離開焦點'); }, true);
   window.addEventListener('focus', (e) => { if (e.target === window && visible()) back('回到焦點'); }, true);
   window.addEventListener('visibilitychange', (e) => {
     if (visible()) return back('回前景');
-    tapAt = 0; hiddenAt = now(); markLeave(); armUnmute(HOLD); check('切到背景'); videoOff('切到背景'); log('切到背景');
+    tapAt = 0; hiddenAt = now(); markLeave(); armUnmute(HOLD); check('切到背景'); log('切到背景');
   }, true);
 
   // ---- 規則 2：背景曲終後，下一首已載入卻沒開播（iOS 擋掉 YouTube 在隱藏頁的有聲 play）→ 幫忙開 ----
@@ -315,75 +316,30 @@ CYT.play && (function () {
     if (!v || v.paused || !visible()) { lastT = -1; return; }
     const t = v.currentTime, n = now();
     if (t !== lastT) { if (stuckLogged) log('恢復走動 t=' + t.toFixed(2)); lastT = t; lastAt = n; stuckLogged = false; return; }
-    if (!stuckLogged && n - lastAt > 400) { stuckLogged = true; log('⚠ 卡住（播放中但時間沒走）t=' + t.toFixed(2) + ' rs=' + v.readyState + ' 已載=' + ranges(v.buffered)); videoOff('卡住，先讓聲音走'); }
+    if (!stuckLogged && n - lastAt > 400) { stuckLogged = true; log('⚠ 卡住（播放中但時間沒走）t=' + t.toFixed(2) + ' rs=' + v.readyState + ' 已載=' + ranges(v.buffered)); }
   }, 100);
 
-  // ---- 規則 4：離開時關掉影像軌，只留聲音 ----
-  // iOS 切回 Safari 時會清掉影像管線重建，第一張畫面出來前聲音跟著停 0.17～0.26 秒（沒裝腳本也一樣，實機量過）。
-  // 影像軌關著就沒有東西要重建：切回時聲音 0 停頓（實機量過）。代價：回來畫面是黑的；點播放器或前景換下一首才開回影像
-  // （開回那一下聲音會停約 0.13～0.28 秒：WebKit 要等第一張畫面解出來才讓聲音繼續走，實機量過）。
-// v3.9 起影像改由影像元素（規則 5）播，主元素沒有影像軌，下面的關／開只在瀏覽器沒有 MediaSource 時才用得到。
-// v3.8：開回影像只挑聲音本來就斷的時機——點畫面、按播放、拖進度、換曲；不用計時器自動開（v3.7 試過，每次停 0.09～0.23 秒）。
-// 播放中時間卡住（多半是拖進度後影像還沒下載到，聲音卻在等影像）→ 先關影像讓聲音走。
-  const tracks = (v) => (v && v.videoTracks ? [...v.videoTracks] : []);
   const away = () => !!(blurAt || hiddenAt) || !visible();
   const ranges = (r) => [...Array(r.length)].map((_, i) => r.start(i).toFixed(1) + '-' + r.end(i).toFixed(1)).join(',') || '無';
-  function measureFreeze(why) {
-    const v = mainVideo(); if (!v || v.paused) return;
-    const t0 = performance.now(); let lastCt = v.currentTime, moveAt = t0, freeze = 0;
-    const raf = () => {
-      const n = performance.now(), ct = v.currentTime;
-      if (ct !== lastCt || v.paused) { freeze = Math.max(freeze, n - moveAt); moveAt = n; lastCt = ct; }
-      if (n - t0 < 1500) return requestAnimationFrame(raf);
-      log('開影像（' + why + '）後聲音停最久 ' + Math.round(Math.max(freeze, n - moveAt)) + 'ms');
-    };
-    requestAnimationFrame(raf);
-  }
-  function videoOff(why) {
-    const ts = tracks(mainVideo()).filter((t) => t.selected);
-    if (!ts.length) return;
-    ts.forEach((t) => { t.selected = false; });
-    log('關影像（' + why + '）');
-  }
-  function videoOn(why) {
-    if (mirrorOk()) return videoOff('畫面交給影像元素'); // 有影像元素時主元素永遠只放聲音
-    const ts = tracks(mainVideo());
-    if (!ts.length || ts.some((t) => t.selected)) return;
-    ts[0].selected = true;
-    log('開影像（' + why + '）');
-    measureFreeze(why);
-  }
-  function tapVideo(e) { const p = document.querySelector('#movie_player'); if (p && e.target instanceof Node && p.contains(e.target) && !away()) videoOn('點畫面'); }
-  // 換曲：新影片的影像軌預設是開的。人不在就關掉（不然下次切回又要重建），人在就確保開著
-  document.addEventListener('loadedmetadata', (e) => { if (isMain(e.target)) away() ? videoOff('背景換曲') : videoOn('換曲'); }, true);
 
   // ---- 可觀測性：新影片時間線（從點影片算起：開始載入、每次下載影片資料、第一段影像、開始播） ----
-  const nv = { t0: 0, tap: 0, n: 0, played: true };
+  const nv = { t0: 0, tap: 0, played: true };
   const sinceStart = () => Math.round(performance.now() - nv.t0);
   document.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('a[href*="/watch"]')) nv.tap = performance.now(); }, true);
   document.addEventListener('loadstart', (e) => {
     if (!isMain(e.target)) return;
     const n = performance.now(), fromTap = nv.tap && n - nv.tap < 3000;
-    nv.t0 = fromTap ? nv.tap : n; nv.tap = 0; nv.n = 0; nv.played = false;
+    nv.t0 = fromTap ? nv.tap : n; nv.tap = 0; nv.played = false;
     log('新影片：開始載入 +' + sinceStart() + 'ms（' + (fromTap ? '從點擊算' : '從載入算') + '）');
   }, true);
-  document.addEventListener('playing', (e) => { if (isMain(e.target) && !nv.played) { nv.played = true; log('新影片：開始播 +' + sinceStart() + 'ms（下載 ' + nv.n + ' 次）'); } }, true);
-  const ofetch = window.fetch;
-  window.fetch = function (input) {
-    const u = typeof input === 'string' ? input : (input && input.url) || '';
-    if (nv.played || u.indexOf('/videoplayback') < 0) return ofetch.apply(this, arguments);
-    const k = ++nv.n, s = sinceStart(), t = performance.now();
-    const p = ofetch.apply(this, arguments);
-    if (k <= 4) p.then((r) => log('新影片：下載#' + k + ' 發出 +' + s + 'ms 回應 ' + Math.round(performance.now() - t) + 'ms ' + r.status + ' ' + (r.headers.get('content-length') || '?') + 'B'), (e) => log('新影片：下載#' + k + ' 失敗 ' + e.name));
-    return p;
-  };
+  document.addEventListener('playing', (e) => { if (isMain(e.target) && !nv.played) { nv.played = true; log('新影片：開始播 +' + sinceStart() + 'ms'); } }, true);
 
   // ---- 規則 5（v3.9）：聲音、畫面拆成兩個元素 ----
   // 同一個元素只要有影像，WebKit 就讓聲音等第一張畫面（切回、開回影像、拖進度後影像沒到都會停 0.1～數秒）；
   // 改成關影像軌又會讓拖進度卡死（實機：空殼腳本只關軌，5 次卡 4 次）。
   // 拆開：YouTube 要的影像 SourceBuffer 換成假的，資料全部轉給另一個靜音影像元素（蓋在上面）；主元素只有聲音，沒有影像可等。
+  // 舊版的「離開時關影像軌、回來再開」（v3.5–v3.8）在拆開後是空操作，v3.12 已刪。
   const mir = { m: null, broken: false };
-  function mirrorOk() { return !!(mir.m && !mir.broken); }
   (() => {
     const MMS = window.ManagedMediaSource || window.MediaSource;
     if (!MMS) return;
@@ -516,9 +472,6 @@ CYT.play && (function () {
     }, 250);
     document.addEventListener('seeking', (e) => { const m = mir.m; if (m && !mir.broken && isMain(e.target) && m.readyState >= 1) mSeek(m, e.target.currentTime); }, true);
   })();
-  document.addEventListener('playing', (e) => { if (isMain(e.target) && (away() || mirrorOk())) videoOff(away() ? '背景開播' : '畫面交給影像元素'); }, true);
-  document.addEventListener('play', (e) => { if (isMain(e.target) && !away()) videoOn('按播放'); }, true);
-  document.addEventListener('seeking', (e) => { if (isMain(e.target) && !away()) videoOn('拖進度'); }, true);
 
   // ---- 量測切回那一下：聲音缺口＝牆鐘走的時間減媒體時間走的時間；畫面不用 requestVideoFrameCallback：它會讓 WebKit 改走解碼工作階段，切走時拆畫面層（量測本身會製造卡頓） ----
   let leaveMark = null; // 離開當下的 { wall, ct }；回來時算整段離開期間聲音少了多少
@@ -555,7 +508,7 @@ CYT.play && (function () {
   }, true);
   setTimeout(() => { if (/^\/watch/.test(location.pathname) && !mainVideo()) log('⚠ 找不到 <video>（可能被 Vinegar 改版藏進 shadow DOM）'); }, 8000);
   window.addEventListener('pagehide', () => log('整頁卸載'));
-  if (DEBUG) window.__cyt = { lines };
+  window.__cyt = { lines };
 })();
 
 }
