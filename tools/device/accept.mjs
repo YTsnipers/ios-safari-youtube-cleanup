@@ -238,6 +238,34 @@ const CHECKS = {
     const out2 = [await pausePlay(), await pausePlay()];
     record('8b', '按畫面暫停鍵再按播放鍵：有聲、2 秒內走滿 1.2 秒（2 次）', out2.every((o) => o.ok), out2.map((o) => o.txt).join(' / '));
   },
+  // 9. 很久沒碰手機，合輯自動換下一首不能跳「影片已暫停，要繼續觀賞嗎？」（2026-12-17 實機：前景跳對話框、背景聲音斷 111 秒）
+  // 機制（ytmweb 原始碼）：換曲時把「離最後一次手指活動多久」（現在 − window._lact）送給伺服器；超過約 17 分鐘，
+  // 下一首的播放回應夾 youThereRenderer → state-navigateend 後 1 秒 pauseVideo() ＋ 對話框。
+  // 模擬閒置＝把 window._lact 改成 40 分鐘前（YouTube 每次都直接讀 window._lact）。9＝換曲時在前景，9b＝換曲時在背景
+  async 9() {
+    const mix = process.env.MIX || 'https://m.youtube.com/watch?v=PZGwZwGQTlk&list=RD0ZUo_HhB564';
+    const q = `{id:new URLSearchParams(location.search).get('v'),p:a.v().paused,ct:a.v().currentTime,
+      dlg:[...document.querySelectorAll('dialog')].some(d=>(d.open||d.offsetParent)&&/Continue watching|繼續觀賞|继续观看/.test(d.textContent))}`;
+    const txt = (s, id0) => `換曲${s.id !== id0 ? '✓' : '✗'} ${s.p ? '暫停' : '在播'} t=${s.ct.toFixed(1)}${s.dlg ? ' 跳出「要繼續觀賞嗎」' : ''}`;
+    for (const bg of [false, true]) {
+      ev(`window.__oldPage=1; location.href=${JSON.stringify(mix)},1`); await sleep(800);
+      await until(() => A(`!window.__oldPage&&!!a.v()&&!a.v().paused&&a.v().currentTime>0.5`), 12000);
+      await ensurePlaying();
+      const id0 = A(`new URLSearchParams(location.search).get('v')`);
+      A(`(window._lact=Date.now()-40*60*1000,a.P().seekTo(a.v().duration-4,true),1)`);
+      let s;
+      if (!bg) {
+        // 對話框在換曲後約 1 秒才跳：新曲走到 4 秒才算過（有插廣告時換曲最多晚 25 秒）
+        await sleep(3000);
+        s = (await until(() => { const x = A(q); return (x.dlg || (x.id !== id0 && (x.p || x.ct > 4))) && x; }, 30000, 500)) || A(q);
+        record(9, '閒置 40 分鐘後前景自動下一首：不跳「要繼續觀賞嗎」、照樣在播', s.id !== id0 && !s.p && !s.dlg && s.ct > 4, txt(s, id0));
+      } else {
+        leave(); await sleep(30000); back(); await sleep(1500);
+        s = A(q);
+        record('9b', '閒置 40 分鐘後背景自動下一首：回來還在播、新曲走了 8 秒以上', s.id !== id0 && !s.p && !s.dlg && s.ct > 8, txt(s, id0));
+      }
+    }
+  },
 };
 
 const only = process.argv[2] ? process.argv[2].split(',') : Object.keys(CHECKS);

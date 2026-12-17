@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Clean YouTube
 // @namespace    https://github.com/YTsnipers
-// @version      3.13
+// @version      3.14
 // @description  Hide Shorts and the app banner; keep playing in background (with Vinegar) without pausing on switch-away/back; autoplay within ~1s of load
 // @match        https://m.youtube.com/*
 // @match        https://www.youtube.com/*
@@ -11,7 +11,7 @@
 
 // ===== 開關：出問題時把懷疑的模組改成 false，存檔後重新整理 =====
 //   ui    ：隱藏 Shorts、贊助商卡片、修搜尋轉圈
-//   play  ：聲音、畫面拆兩個元素（切換不卡）、載入時免疫切背景暫停、重新整理自動播放、切走被系統暫停時補播（後備）、背景下一首補播、日誌
+//   play  ：聲音、畫面拆兩個元素（切換不卡）、載入時免疫切背景暫停、重新整理自動播放、切走被系統暫停時補播（後備）、背景下一首補播、閒置久了換曲不跳「要繼續觀賞嗎」、日誌
 { // 區塊包住：CYT 不外洩成全域
 const CYT = { ui: true, play: true };
 
@@ -71,7 +71,7 @@ CYT.ui && (function () {
 CYT.play && (function () {
   'use strict';
   if (location.hostname !== 'm.youtube.com') return;
-  const VERSION = '3.13';
+  const VERSION = '3.14';
   // 冪等：同一頁只跑一份（例如舊版沒刪、或注入兩次）；第二份若再改寫 visibilityState 會讀到假值而失效
   if (window.__cytBg) return console.warn('[cyt] 已有 ' + window.__cytBg + ' 在跑，' + VERSION + ' 不啟動');
   window.__cytBg = VERSION;
@@ -212,8 +212,13 @@ CYT.play && (function () {
     next.helps++;
     requestPlay(v, '背景下一首');
   }
+  // 規則 4（v3.14）：換曲前把「最後一次手指活動」（window._lact）設成現在。
+  // YouTube 換曲時把「現在 − _lact」送給伺服器；超過約 17 分鐘，下一首的播放回應夾 youThereRenderer，
+  // 換頁完成 1 秒後 pauseVideo() 跳「影片已暫停，要繼續觀賞嗎？」（ytmweb 原始碼；前景卡對話框、背景聲音斷）。
+  // 只在曲終這一刻改：_lact 也決定「背景超過 60 秒降畫質」，全程改會動到背景流量。還沒初始化（不是數字）不碰，否則 YouTube 會跳過初始化活動監聽。
   document.addEventListener('ended', (e) => {
     if (!isMain(e.target)) return;
+    if (typeof window._lact === 'number') window._lact = Date.now();
     const bg = !visible();
     log('本首結束' + (bg ? '（背景）' : '') + '，交給 Vinegar 換下一首');
     next = bg ? { at: now(), helps: 0 } : null;

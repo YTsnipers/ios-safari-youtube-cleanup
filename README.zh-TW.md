@@ -4,15 +4,15 @@
 
 在 **iPhone Safari** 看 YouTube 的可用組合：去掉 Shorts、贊助商卡片和「Open in the YouTube app」橫幅；切走、切回聲音不斷，畫面自己回來。另附一份實驗紀錄，說明每個做法為什麼是現在這樣。
 
-## 可用的組合（v3.13）
+## 可用的組合（v3.14）
 
 | 目標 | 工具 | 實機驗收結果 |
 |---|---|---|
-| 隱藏 Shorts（首頁、搜尋、底部分頁）、首頁贊助商卡片、搜尋不再一直轉圈 | 免費的 **Userscripts** App 跑 [`clean-youtube-v3.13.user.js`](userscripts/clean-youtube-v3.13.user.js)（`ui` 模組） | 有效 |
+| 隱藏 Shorts（首頁、搜尋、底部分頁）、首頁贊助商卡片、搜尋不再一直轉圈 | 免費的 **Userscripts** App 跑 [`clean-youtube-v3.14.user.js`](userscripts/clean-youtube-v3.14.user.js)（`ui` 模組） | 有效 |
 | 切 App、鎖屏繼續播（保留畫面） | `play` 模組 ＋ **Vinegar**（新版，不是 Classic；付費，價格以 App Store 為準） | 6 輪切換，聲音缺口 0ms，0 次被系統暫停 |
 | 切回 Safari 聲音不卡 | `play` 模組（聲音、畫面拆成兩個元素，見下方） | 切回時聲音停 20～70ms |
 | 切回後畫面自己回來 | 同上 | 1.5 秒內畫面在動、跟聲音同步 |
-| 專輯／合輯自動下一首（含背景） | Vinegar 設定開 **Autoplay Next Video**；腳本只在背景下一首沒開播時補按 | 有效 |
+| 專輯／合輯自動下一首（含背景） | Vinegar 設定開 **Autoplay Next Video**；腳本只在背景下一首沒開播時補按；很久沒碰手機也不會跳「影片已暫停，要繼續觀賞嗎？」 | 有效 |
 | 重新整理後自己開始播 | 靜音自動播放；第一次點畫面開聲音（iOS 不准沒點過的頁面有聲播放） | 約 1.4～1.8 秒開播 |
 | 點畫面、按暫停／播放、拖進度條 | 系統播放控制列（Vinegar 開的） | 點一下不會暫停；按播放立刻有聲；拖完停在放開處 |
 | 去掉「Open in the YouTube app」橫幅 | **卸載（Offload）YouTube App**，腳本做不到 | 有效 |
@@ -20,7 +20,7 @@
 ### 安裝
 
 1. 從 App Store 安裝 **Userscripts**，到 設定 → App → Safari → 延伸功能 啟用並允許 `youtube.com`。
-2. 在 Userscripts App 選一個放在「**在我的 iPhone 上**」的資料夾（不要放 iCloud），把 `clean-youtube-v3.13.user.js` 放進去（AirDrop 或 Files），**刪掉舊版**（同時開兩份，第二份的播放模組會自己停用）。
+2. 在 Userscripts App 選一個放在「**在我的 iPhone 上**」的資料夾（不要放 iCloud），把 `clean-youtube-v3.14.user.js` 放進去（AirDrop 或 Files），**刪掉舊版**（同時開兩份，第二份的播放模組會自己停用）。
 3. 開 `m.youtube.com`。腳本生效時，底部的 **Shorts** 分頁會消失。
 4. 安裝 **Vinegar**，在 Safari 延伸功能只開 **Vinegar**（關掉 Vinegar Classic），設定開 **Autoplay Next Video**。
 5. 選用：卸載 YouTube App（設定 → 一般 → iPhone 儲存空間 → YouTube → 卸載 App），橫幅就不會出現。
@@ -91,7 +91,7 @@ const CYT = { ui: true, play: true };
 每次改版都用接線的 iPhone 自動跑全套驗收，全部通過才交付。
 
 ```bash
-tools/device/ship.sh userscripts/clean-youtube-v3.13.user.js
+tools/device/ship.sh userscripts/clean-youtube-v3.14.user.js
 ```
 
 需要 `ios_webkit_debug_proxy`（連 Safari 網頁檢閱器）和 `pymobiledevice3`（切 App、截圖），手機要開開發者模式和 Safari 網頁檢閱器。驗收項目在 [`tools/device/accept.mjs`](tools/device/accept.mjs)：重新整理開播、點新影片、6 輪切換卡頓、拖進度條、暫停後切換、自動下一首、沒點就切走、點畫面不暫停、按暫停再播放。
