@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Clean YouTube
 // @namespace    https://github.com/YTsnipers
-// @version      3.14
+// @version      3.15
 // @description  Hide Shorts and the app banner; keep playing in background (with Vinegar) without pausing on switch-away/back; autoplay within ~1s of load
 // @match        https://m.youtube.com/*
 // @match        https://www.youtube.com/*
@@ -71,7 +71,7 @@ CYT.ui && (function () {
 CYT.play && (function () {
   'use strict';
   if (location.hostname !== 'm.youtube.com') return;
-  const VERSION = '3.14';
+  const VERSION = '3.15';
   // 冪等：同一頁只跑一份（例如舊版沒刪、或注入兩次）；第二份若再改寫 visibilityState 會讀到假值而失效
   if (window.__cytBg) return console.warn('[cyt] 已有 ' + window.__cytBg + ' 在跑，' + VERSION + ' 不啟動');
   window.__cytBg = VERSION;
@@ -369,7 +369,13 @@ CYT.play && (function () {
     const u8 = (d) => (d instanceof ArrayBuffer ? new Uint8Array(d) : new Uint8Array(d.buffer, d.byteOffset, d.byteLength));
     // 初始化片段（MP4 開頭 ftyp、WebM 開頭 EBML）：影像元素出錯重建時要先補回這段，後面的資料才解得開
     const isInit = (d) => { const b = u8(d); return b.length > 8 && ((b[4] === 0x66 && b[5] === 0x74 && b[6] === 0x79 && b[7] === 0x70) || (b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3)); };
-    function dispose(m) { try { m.pause(); m.removeAttribute('src'); m.load(); m.remove(); } catch (e) { /* 舊的影像元素 */ } }
+    // 換曲丟掉舊影像元素時要撤銷它的 blob 網址：網址還登記著，舊 MediaSource 就回收不掉（v3.14 以前每首留一份，
+    // 背景整晚播 6～7 小時 WebContent 超過 1.5GB 被系統殺掉、頁面重新整理變靜音；accept.mjs 第 10 項）
+    function dispose(m) {
+      const u = m.getAttribute('src');
+      try { m.pause(); m.removeAttribute('src'); m.load(); m.remove(); } catch (e) { /* 舊的影像元素 */ }
+      if (u && u.startsWith('blob:')) URL.revokeObjectURL(u);
+    }
     function mirrorFor(type) {
       if (mir.m) dispose(mir.m);
       const m = document.createElement('video');
@@ -493,13 +499,19 @@ CYT.play && (function () {
   })();
 
   // ---- 量測切回那一下：聲音缺口＝牆鐘走的時間減媒體時間走的時間；畫面不用 requestVideoFrameCallback：它會讓 WebKit 改走解碼工作階段，切走時拆畫面層（量測本身會製造卡頓） ----
-  let leaveMark = null; // 離開當下的 { wall, ct }；回來時算整段離開期間聲音少了多少
-  function markLeave() { const v = mainVideo(); if (v && !v.paused && !leaveMark) leaveMark = { wall: performance.now(), ct: v.currentTime }; }
+  // 離開當下的 { wall, ct, played, songs, lost }；回來時算整段離開期間聲音少了多少
+  let leaveMark = null;
+  function markLeave() { const v = mainVideo(); if (v && !v.paused && !leaveMark) leaveMark = { wall: performance.now(), ct: v.currentTime, played: 0, songs: 0, lost: false }; }
+  // 離開期間換曲（v3.15）：上一首播到的那段先記進 played，新曲從 0 算。
+  // 沒這段時，缺口會算成「離開時間 −（新曲時間 − 上一首時間）」：背景換過一首就量出 244 秒的假缺口（實機日誌）。
+  // 沒經過曲終就換來源（重載、出錯）：不知道上一首播到哪，缺口記「?」
+  document.addEventListener('ended', (e) => { const m = leaveMark; if (m && !m.lost && isMain(e.target)) { m.played += e.target.currentTime - m.ct; m.ct = 0; m.songs++; } }, true);
+  document.addEventListener('loadstart', (e) => { const m = leaveMark; if (m && m.ct !== 0 && isMain(e.target)) m.lost = true; }, true);
   function measureReturn() {
     const v = mainVideo(), m = leaveMark; leaveMark = null;
     if (!v) return;
     const t0 = performance.now(), ct0 = v.currentTime;
-    const bgGap = m && !v.paused ? Math.round((t0 - m.wall) - (ct0 - m.ct) * 1000) + 'ms' : '?';
+    const bgGap = m && !m.lost && !v.paused ? Math.round((t0 - m.wall) - (m.played + ct0 - m.ct) * 1000) + 'ms' + (m.songs ? '（中間換曲 ' + m.songs + ' 次）' : '') : '?';
     let lastW = t0, lastCt = ct0, ctMoveAt = t0, freeze = 0, maxRaf = 0;
     const raf = () => {
       const n = performance.now(), ct = v.currentTime;

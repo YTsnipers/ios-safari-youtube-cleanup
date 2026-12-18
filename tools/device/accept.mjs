@@ -13,10 +13,10 @@ async function until(f, max, step = 300) {
   while (Date.now() < end) { try { v = f(); if (v) return v; } catch (e) { /* 換頁中 */ } await sleep(step); }
   return v;
 }
-function ev(expr, gesture = false) {
+function ev(expr, gesture = false, gc = false) {
   for (let i = 0; i < 3; i++) {
     try {
-      const out = execFileSync('node', ['ev.mjs', expr, 'watch'], { cwd: DIR, env: { ...process.env, GESTURE: gesture ? '1' : '' }, encoding: 'utf8', timeout: 25000, stdio: ['ignore', 'pipe', 'pipe'] });
+      const out = execFileSync('node', ['ev.mjs', expr, 'watch'], { cwd: DIR, env: { ...process.env, GESTURE: gesture ? '1' : '', GC: gc ? '1' : '' }, encoding: 'utf8', timeout: 25000, stdio: ['ignore', 'pipe', 'pipe'] });
       return out.trim().split('\n').pop();
     } catch (e) { // 逾時：第二次失敗就重開 ios_webkit_debug_proxy（它常卡住，重開就好）
       if (i === 1) { try { execFileSync('sh', ['-c', 'pkill ios_webkit_debug_proxy; sleep 1; (nohup ios_webkit_debug_proxy >/tmp/iwdp.log 2>&1 &); sleep 6']); } catch (e2) { /* 照樣重試 */ } }
@@ -141,10 +141,12 @@ const CHECKS = {
     const lines = A(`a.since(${JSON.stringify(t)})`);
     const gaps = num(/聲音缺口 (-?\d+)ms/, lines), stalls = num(/回來 3 秒內 聲音停最久 (\d+)ms/, lines);
     const paused = lines.filter((l) => /暫停（系統）/.test(l));
-    record(3, '離開期間聲音缺口 ≤ 50ms（6 輪）', gaps.length === 6 && gaps.every((g) => Math.abs(g) <= 50), `缺口 ${gaps.join('/')}ms`);
+    const ok3 = gaps.length === 6 && gaps.every((g) => Math.abs(g) <= 50);
+    // 失敗時附上回來量測以外的異常日誌（換曲、卡住、出錯、暫停、載入），查得到是哪一輪、為什麼
+    record(3, '離開期間聲音缺口 ≤ 50ms（6 輪）', ok3, `缺口 ${gaps.join('/')}ms` + (ok3 ? '' : '｜' + lines.filter((l) => /缺口|卡住|恢復|出錯|暫停|新影片|emptied|waiting|換曲|結束/.test(l)).map((l) => l.slice(6, 12) + l.slice(12, 70)).join(' ／ ')));
     record('3b', '切回時聲音停 ≤ 100ms', stalls.length === 6 && stalls.every((s) => s <= 100), `停 ${stalls.join('/')}ms`);
     record('3c', '離開時沒有被系統暫停', paused.length === 0, paused.length ? paused.join(' | ') : '無');
-    record('3d', '切回 1.5 秒內畫面在動、跟聲音同步（0.5 秒先看一次）', pics.every((p) => p.ok), pics.map((p) => (p.ok ? (p.late ? `✓(1.5s，0.5s 時亮${p.first.avg})` : '✓') : `✗(${p.why || `rs${p.mrs} 亮${p.avg} 差${p.drift}`})`)).join(' '));
+    record('3d', '切回 1.5 秒內畫面在動、跟聲音同步（0.5 秒先看一次）', pics.every((p) => p.ok), pics.map((p) => (p.ok ? (p.late ? `✓(1.5s，0.5s 時亮${p.first.avg})` : '✓') : `✗(${p.why || `rs${p.mrs} 亮${p.avg} 差${p.drift}`})`)).join(' ') + (pics.every((p) => p.ok) ? '' : `｜影片 ${A(`new URLSearchParams(location.search).get('v')`)}`));
   },
   // 4. 手指拖時間軸（連續跳轉再放開）：停在放開的位置、不重建播放器、畫面跟上
   async 4() {
@@ -253,19 +255,58 @@ const CHECKS = {
       await go(mix);
       await ensurePlaying();
       const id0 = A(`new URLSearchParams(location.search).get('v')`);
-      A(`(window._lact=Date.now()-40*60*1000,a.P().seekTo(a.v().duration-4,true),1)`);
+      // 背景版從曲終前 12 秒開始：切到背景要 2～3 秒，留 4 秒的話可能在前景就換曲了
+      A(`(window._lact=Date.now()-40*60*1000,a.P().seekTo(a.v().duration-(${bg}?12:4),true),1)`);
       let s;
       if (!bg) {
         // 對話框在換曲後約 1 秒才跳：新曲走到 4 秒才算過（有插廣告時換曲最多晚 25 秒）
         await sleep(3000);
         s = (await until(() => { const x = A(q); return (x.dlg || (x.id !== id0 && (x.p || x.ct > 4))) && x; }, 30000, 500)) || A(q);
-        record(9, '閒置 40 分鐘後前景自動下一首：不跳「要繼續觀賞嗎」、照樣在播', s.id !== id0 && !s.p && !s.dlg && s.ct > 4, txt(s, id0));
+        const ok9 = s.id !== id0 && !s.p && !s.dlg && s.ct > 4;
+        record(9, '閒置 40 分鐘後前景自動下一首：不跳「要繼續觀賞嗎」、照樣在播', ok9, txt(s, id0) + (ok9 ? '' : '｜日誌：' + A(`a.since('00').slice(-8).map(l=>l.slice(6,12)+l.slice(12,50)).join(' ／ ')`)));
       } else {
+        await until(() => A(`a.v().currentTime>a.v().duration-13`), 3000, 100);
+        const t = A(`a.now()`), b0 = A(`{w:Date.now(),ct:a.v().currentTime,dur:a.v().duration}`);
         leave(); await sleep(30000); back(); await sleep(1500);
         s = A(q);
         record('9b', '閒置 40 分鐘後背景自動下一首：回來還在播、新曲走了 8 秒以上', s.id !== id0 && !s.p && !s.dlg && s.ct > 8, txt(s, id0));
+        // 9c. 日誌的「離開期間聲音缺口」跨換曲也要量對（v3.14 以前拿上一首時間減新曲時間，背景換一首就寫 244 秒的假缺口）
+        // 實際缺口＝牆鐘 −（上一首剩下的 ＋ 新曲走的）；兩邊參考點不同，但中間都在播，缺口一樣
+        const b1 = A(`{w:Date.now(),ct:a.v().currentTime,id:new URLSearchParams(location.search).get('v')}`);
+        const real = Math.round((b1.w - b0.w) - (b0.dur - b0.ct + b1.ct) * 1000);
+        const ll = await until(() => { const l = A(`a.since(${JSON.stringify(t)})`); return l.some((x) => /回來量測/.test(x)) && l; }, 6000) || [];
+        const logged = num(/回來量測：離開期間聲音缺口 (-?\d+)ms/, ll)[0], crossed = ll.some((x) => /回來量測.*中間換曲/.test(x));
+        // 要有「中間換曲」：切到背景前就在前景換了曲的話，兩邊都量到 0，舊版也會假通過（agy 審查指出）
+        record('9c', '背景換曲後回來：日誌的聲音缺口跟實際差 ≤ 1 秒', b1.id !== id0 && crossed && logged !== undefined && Math.abs(logged - real) <= 1000, `日誌 ${logged ?? '沒寫或寫「?」'}ms／實際 ${real}ms${crossed ? '' : '／日誌沒記到中間換曲'}`);
       }
     }
+  },
+  // 10. 換曲後，上一首的影像 MediaSource 要被回收（2026-12-18 實機：v3.14 換曲丟掉影像元素時沒撤銷 blob 網址，
+  // 舊 MediaSource 一直被網址登記表留著，每首約多 12MB；背景整晚播 6～7 小時 WebContent 超過 1.5GB 被系統殺掉，
+  // 頁面重新整理後只能靜音）。量法：攔 URL.createObjectURL 記下每個 MediaSource 的弱參照，換兩首後強制回收記憶體，
+  // 不在任何 video 上卻還活著的就是漏掉的。YouTube 自己的會撤銷、會被回收（實機已確認），所以標準是 0 個。
+  async 10() {
+    const mix = process.env.MIX || 'https://m.youtube.com/watch?v=PZGwZwGQTlk&list=RD0ZUo_HhB564';
+    await go(mix);
+    await ensurePlaying();
+    A(`(()=>{if(window.__msw)return 1;window.__msw=[];const o=URL.createObjectURL;
+      URL.createObjectURL=function(x){const u=o.apply(URL,arguments);try{if(x&&/MediaSource/.test(x.constructor.name)){const r={w:new WeakRef(x),u,mir:false};__msw.push(r);
+        queueMicrotask(()=>{r.mir=[...document.querySelectorAll('video[data-mirror]')].some(v=>v.src===u)})}}catch(e){}return u};return 1})()`);
+    // 只算腳本的影像元素用的（建立後同一輪就掛到 data-mirror 上）；YouTube 自己的會撤銷，不算
+    let n = 0;
+    for (let i = 0; i < 2; i++) {
+      const id0 = A(`new URLSearchParams(location.search).get('v')`);
+      A(`(a.P().seekTo(a.v().duration-3,true),1)`);
+      // 有插廣告時換曲最多晚 25 秒
+      if (await until(() => A(`new URLSearchParams(location.search).get('v')!==${JSON.stringify(id0)}&&!a.v().paused&&a.v().currentTime>1&&!document.querySelector('.ad-showing,.ad-interrupting')`), 35000, 500)) n++;
+    }
+    const leak = `(()=>{const ms=document.querySelectorAll('video[data-mirror]'),on=new Set([...ms].map(v=>v.src)),w=__msw.filter(r=>r.mir);
+      return {made:w.length,mirrors:ms.length,left:w.filter(r=>r.w.deref()&&!on.has(r.u)).length}})()`;
+    // 回收要跨一個工作週期才看得到結果：最多試 6 秒
+    const s = (await until(() => { ev('0', false, true); const x = A(leak); return x.left === 0 && x; }, 6000, 1000)) || A(leak);
+    const ok10 = n === 2 && s.made >= 2 && s.mirrors === 1 && s.left === 0;
+    record(10, '換 2 首後，舊的影像 MediaSource 都被回收（不在頁面上還活著的 = 0）', ok10, `換曲 ${n}/2，影像 MediaSource 建立 ${s.made} 個、沒回收 ${s.left} 個，影像元素 ${s.mirrors} 個`
+      + (ok10 ? '' : '｜日誌：' + A(`a.since('00').slice(-8).map(l=>l.slice(6,12)+l.slice(12,50)).join(' ／ ')`)));
   },
 };
 
