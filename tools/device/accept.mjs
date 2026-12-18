@@ -82,6 +82,13 @@ async function ensurePlaying() {
 const btn = (op) => Ag(`(()=>{const m=window.__cytMirror,r=m.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;
   const o={bubbles:true,cancelable:true,composed:true,clientX:x,clientY:y,pointerId:7,pointerType:'touch',isPrimary:true,view:window};
   m.dispatchEvent(new PointerEvent('pointerdown',o));m.dispatchEvent(new PointerEvent('pointerup',o));m.${op}();return 1})()`);
+// 手指把畫面上的進度條拖到曲終前 off 秒，之後讓它自然播完（規則 3：先確認手指落點是影像元素，再對它操作，不用 seekTo）
+async function dragToEnd(off) {
+  const hit = `(()=>{const m=window.__cytMirror,r=a.P().getBoundingClientRect();return !!m&&m.readyState>=1&&document.elementFromPoint(r.x+r.width/2,r.y+r.height-12)===m})()`;
+  if (!await until(() => A(hit), 8000)) throw new Error('手指碰不到畫面進度條');
+  A(`(()=>{const m=window.__cytMirror,touch=(n)=>m.dispatchEvent(new Event(n,{bubbles:true}));touch('touchstart');touch('touchmove');m.currentTime=a.v().duration-${off};setTimeout(()=>touch('touchend'),50);return 1})()`);
+  if (!await until(() => A(`a.v().currentTime>a.v().duration-${off}-1`), 3000, 100)) throw new Error('拖了進度條，聲音沒跟到曲終前');
+}
 // 暫停 1.5 秒再播放：回傳播放後 2 秒內最後是否在播、有聲、走了多少（卡住會被腳本救回，所以看 2 秒）
 async function pausePlay() {
   btn('pause'); await sleep(1500);
@@ -255,13 +262,15 @@ const CHECKS = {
       await go(mix);
       await ensurePlaying();
       const id0 = A(`new URLSearchParams(location.search).get('v')`);
-      // 背景版從曲終前 12 秒開始：切到背景要 2～3 秒，留 4 秒的話可能在前景就換曲了
-      A(`(window._lact=Date.now()-40*60*1000,a.P().seekTo(a.v().duration-(${bg}?12:4),true),1)`);
+      // 背景版從曲終前 12 秒開始：切到背景要 2～3 秒，留太短可能在前景就換曲了
+      await dragToEnd(bg ? 12 : 6);
+      A(`(window._lact=Date.now()-40*60*1000,1)`); // 拖完才設：手指事件會把它更新成現在
       let s;
       if (!bg) {
-        // 對話框在換曲後約 1 秒才跳：新曲走到 4 秒才算過（有插廣告時換曲最多晚 25 秒）
-        await sleep(3000);
-        s = (await until(() => { const x = A(q); return (x.dlg || (x.id !== id0 && (x.p || x.ct > 4))) && x; }, 30000, 500)) || A(q);
+        // 對話框在換曲後約 1 秒才跳：新曲走到 4 秒才算過（有插廣告時換曲最多晚 25 秒）。
+        // 看到「暫停」不能馬上判失敗：每次正常換曲都有約 0.2 秒「網址已換、新曲還沒播」（2026-12-18 實機 19 次，168～254ms），
+        // 以前剛好看到這 0.2 秒就假失敗；真的卡住會等滿 30 秒才判失敗
+        s = (await until(() => { const x = A(q); return (x.dlg || (x.id !== id0 && !x.p && x.ct > 4)) && x; }, 30000, 500)) || A(q);
         const ok9 = s.id !== id0 && !s.p && !s.dlg && s.ct > 4;
         record(9, '閒置 40 分鐘後前景自動下一首：不跳「要繼續觀賞嗎」、照樣在播', ok9, txt(s, id0) + (ok9 ? '' : '｜日誌：' + A(`a.since('00').slice(-8).map(l=>l.slice(6,12)+l.slice(12,50)).join(' ／ ')`)));
       } else {
