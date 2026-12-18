@@ -25,7 +25,10 @@ function ev(expr, gesture = false, gc = false) {
   throw new Error('ev 連不上手機');
 }
 const evj = (expr, g) => JSON.parse(ev('JSON.stringify(' + expr + ')', g));
-const sw = (bundle) => execFileSync('uvx', ['--python', '3.13', 'pymobiledevice3', 'developer', 'dvt', 'launch', '--no-kill-existing', bundle], { stdio: 'ignore', timeout: 40000 });
+// dvt 那條管道會整個停止回應（2026-12-18 連切約 45 次後），失敗就退到 core-device，之後都走那條
+let via = ['dvt', 'launch'];
+const launch = (bundle) => execFileSync('uvx', ['--python', '3.13', 'pymobiledevice3', 'developer', ...via, '--no-kill-existing', bundle], { stdio: 'ignore', timeout: 40000 });
+const sw = (bundle) => { try { launch(bundle); } catch (e) { if (via[0] !== 'dvt') throw e; via = ['core-device', 'launch-application']; launch(bundle); } };
 const leave = () => sw('com.apple.Preferences');
 const back = () => sw('com.apple.mobilesafari');
 
@@ -151,9 +154,32 @@ const CHECKS = {
     const ok3 = gaps.length === 6 && gaps.every((g) => Math.abs(g) <= 50);
     // 失敗時附上回來量測以外的異常日誌（換曲、卡住、出錯、暫停、載入），查得到是哪一輪、為什麼
     record(3, '離開期間聲音缺口 ≤ 50ms（6 輪）', ok3, `缺口 ${gaps.join('/')}ms` + (ok3 ? '' : '｜' + lines.filter((l) => /缺口|卡住|恢復|出錯|暫停|新影片|emptied|waiting|換曲|結束/.test(l)).map((l) => l.slice(6, 12) + l.slice(12, 70)).join(' ／ ')));
-    record('3b', '切回時聲音停 ≤ 100ms', stalls.length === 6 && stalls.every((s) => s <= 100), `停 ${stalls.join('/')}ms`);
+    const jams = num(/主執行緒卡最久 (\d+)ms/, lines), ok3b = stalls.length === 6 && stalls.every((s) => s <= 100) && !lines.some((l) => /其中靜音/.test(l));
+    record('3b', '切回時聲音停 ≤ 100ms', ok3b, `停 ${stalls.join('/')}ms（網頁卡 ${jams.join('/')}ms）` + (ok3b ? '' : '｜' + lines.filter((l) => /回來量測/.test(l)).map((l) => l.slice(6)).join(' ／ ')));
     record('3c', '離開時沒有被系統暫停', paused.length === 0, paused.length ? paused.join(' | ') : '無');
     record('3d', '切回 1.5 秒內畫面在動、跟聲音同步（0.5 秒先看一次）', pics.every((p) => p.ok), pics.map((p) => (p.ok ? (p.late ? `✓(1.5s，0.5s 時亮${p.first.avg})` : '✓') : `✗(${p.why || `rs${p.mrs} 亮${p.avg} 差${p.drift}`})`)).join(' ') + (pics.every((p) => p.ok) ? '' : `｜影片 ${A(`new URLSearchParams(location.search).get('v')`)}`));
+    // 3e. 量測本身要分得出「網頁卡住」跟「聲音真的停」。v3.15 以前網頁卡 300ms 也報成聲音停 300ms，3b 偶發假失敗
+    const probe = async (js) => {
+      A(`(()=>{const f=()=>{if(!__cytVisible())return;removeEventListener('visibilitychange',f,true);setTimeout(()=>{const v=a.v();${js}},800)};addEventListener('visibilitychange',f,true);return 1})()`);
+      const t1 = A(`a.now()`);
+      leave(); await until(() => A(`!__cytVisible()`), 3000); back();
+      const l = (await until(() => { const x = A(`a.since(${JSON.stringify(t1)})`).filter((y) => /回來量測/.test(y)); return x.length && x; }, 12000)) || [];
+      return { stall: num(/聲音停最久 (\d+)ms/, l)[0], jam: num(/主執行緒卡最久 (\d+)ms/, l)[0] };
+    };
+    const pj = await probe(`const t=performance.now();while(performance.now()-t<300);`);
+    const ps = await probe(`v.playbackRate=0;setTimeout(()=>{v.playbackRate=1},300)`);
+    record('3e', '量測分得出網頁卡住和聲音停（各造 300ms）', pj.stall <= 100 && pj.jam >= 250 && ps.stall >= 200, `網頁卡 300ms → 報聲音停 ${pj.stall ?? '沒寫'}ms、網頁卡 ${pj.jam ?? '沒寫'}ms；聲音停 300ms → 報聲音停 ${ps.stall ?? '沒寫'}ms`);
+    // 3f. 切走時被系統暫停 → 腳本靜音起播，但起播在使用者回來後才完成：聲音要馬上開（v3.15 以前多靜音 3 秒，時間照走、看不出來）
+    // 造法：隱藏那一刻用原生 pause（不經頁面 JS＝系統暫停），play() 的完成訊號壓到回來後 200ms 才給
+    A(`(()=>{const v=a.v(),f=document.createElement('iframe');f.style.display='none';document.body.appendChild(f);const np=f.contentWindow.HTMLMediaElement.prototype.pause;f.remove();
+      window.__f3={played:0};const shown=()=>new Promise(r=>{const q=()=>__cytVisible()?setTimeout(r,200):setTimeout(q,50);q()});
+      v.play=function(){__f3.played++;return HTMLMediaElement.prototype.play.call(v).then(shown)};
+      const h=()=>{if(!__cytVisible()){np.call(v);return}removeEventListener('visibilitychange',h,true);const t=performance.now();
+        const q=()=>{const n=performance.now()-t;if((!v.muted&&!v.paused&&n>250)||n>6000){__f3.ms=Math.round(n);delete v.play;return}setTimeout(q,20)};q()};
+      addEventListener('visibilitychange',h,true);return 1})()`);
+    leave(); await until(() => A(`!__cytVisible()&&__f3.played>0`), 3000); back();
+    const f3 = (await until(() => { const x = A(`window.__f3`); return x.ms && x; }, 12000)) || {};
+    record('3f', '切走被系統暫停、回來後才起播完成：1 秒內有聲', f3.played > 0 && f3.ms <= 1000, `起播 ${f3.played ?? 0} 次，回來後 ${f3.ms ?? '量不到'}ms 有聲`);
   },
   // 4. 手指拖時間軸（連續跳轉再放開）：停在放開的位置、不重建播放器、畫面跟上
   async 4() {

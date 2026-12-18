@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Clean YouTube
 // @namespace    https://github.com/YTsnipers
-// @version      3.15
+// @version      3.16
 // @description  Hide Shorts and the app banner; keep playing in background (with Vinegar) without pausing on switch-away/back; autoplay within ~1s of load
 // @match        https://m.youtube.com/*
 // @match        https://www.youtube.com/*
@@ -71,7 +71,7 @@ CYT.ui && (function () {
 CYT.play && (function () {
   'use strict';
   if (location.hostname !== 'm.youtube.com') return;
-  const VERSION = '3.15';
+  const VERSION = '3.16';
   // 冪等：同一頁只跑一份（例如舊版沒刪、或注入兩次）；第二份若再改寫 visibilityState 會讀到假值而失效
   if (window.__cytBg) return console.warn('[cyt] 已有 ' + window.__cytBg + ' 在跑，' + VERSION + ' 不啟動');
   window.__cytBg = VERSION;
@@ -164,6 +164,7 @@ CYT.play && (function () {
     if (pendingUnmute) clearTimeout(pendingUnmute.timer);
     pendingUnmute = { v, why, timer: 0 };
     if (!visible()) armUnmute(Math.max(0, HOLD - (now() - hiddenAt)));
+    else if (!blurAt && !hiddenAt) doUnmute('已回來'); // 靜音起播還沒完成使用者就回來了（v3.16）：以前落到下面多靜音 3 秒
     else pendingUnmute.timer = setTimeout(() => doUnmute('沒進背景'), 3000); // 只離焦（例如拉下控制中心）沒進背景
   }
   function armUnmute(ms) { if (!pendingUnmute) return; clearTimeout(pendingUnmute.timer); pendingUnmute.timer = setTimeout(() => doUnmute('背景'), ms); }
@@ -512,14 +513,25 @@ CYT.play && (function () {
     if (!v) return;
     const t0 = performance.now(), ct0 = v.currentTime;
     const bgGap = m && !m.lost && !v.paused ? Math.round((t0 - m.wall) - (m.played + ct0 - m.ct) * 1000) + 'ms' + (m.songs ? '（中間換曲 ' + m.songs + ' 次）' : '') : '?';
-    let lastW = t0, lastCt = ct0, ctMoveAt = t0, freeze = 0, maxRaf = 0;
+    // 聲音少了多少＝每一幀「牆鐘走的 − 媒體走的」累加，取累加值從低點爬升最多的那一段。
+    // v3.15 以前看「currentTime 多久沒變」：網頁主執行緒卡住時看不到更新，聲音照走也被算成停（實機：有聲切回 36 次，
+    // 報的「停最久」每次都等於網頁卡住那段，媒體時間一毫秒沒少）。網頁卡住另外記，不算聲音停。
+    let lastW = t0, lastCt = ct0, lost = 0, low = 0, lowAt = t0, stall = 0, stallAt = 0, jam = 0, jamAt = 0, mute = 0;
     const raf = () => {
-      const n = performance.now(), ct = v.currentTime;
-      maxRaf = Math.max(maxRaf, n - lastW); lastW = n;
-      if (ct !== lastCt || v.paused) { freeze = Math.max(freeze, n - ctMoveAt); ctMoveAt = n; lastCt = ct; }
+      const n = performance.now(), ct = v.currentTime, dw = n - lastW, dm = (ct - lastCt) * 1000 / (v.playbackRate || 1);
+      if (dw > jam) { jam = dw; jamAt = lastW - t0; }
+      if (v.paused || dm < -50 || dm > dw + 500) { low = lost; lowAt = n; } // 暫停、換曲、跳轉：不是卡住，重新起算
+      else {
+        lost += dw - dm;
+        if (lost <= low + 1) { low = Math.min(low, lost); lowAt = n; } // 1ms 以內是時鐘誤差，停頓起點跟著往後移
+        if (lost - low > stall) { stall = lost - low; stallAt = lowAt - t0; }
+      }
+      if (v.muted) mute += dw; // 時間照走但靜音：使用者一樣聽不到
+      lastW = n; lastCt = ct;
       if (n - t0 < 3000) return requestAnimationFrame(raf);
-      freeze = Math.max(freeze, n - ctMoveAt);
-      log('回來量測：離開期間聲音缺口 ' + bgGap + '；回來 3 秒內 聲音停最久 ' + Math.round(freeze) + 'ms、主執行緒卡最久 ' + Math.round(maxRaf) + 'ms' + (v.paused ? '；目前暫停' : ''));
+      log('回來量測：離開期間聲音缺口 ' + bgGap + '；回來 3 秒內 聲音停最久 ' + Math.round(stall) + 'ms、主執行緒卡最久 ' + Math.round(jam) + 'ms'
+        + (stall > 100 ? '；聲音從回來後 ' + Math.round(stallAt) + 'ms 開始停' : '') + (jam > 100 ? '；網頁從回來後 ' + Math.round(jamAt) + 'ms 開始卡' : '')
+        + (stall > 100 || jam > 100 ? '（rs' + v.readyState + (v.muted ? ' 靜音中' : ' 有聲') + '）' : '') + (mute ? '；其中靜音 ' + Math.round(mute) + 'ms' : '') + (v.paused ? '；目前暫停' : ''));
     };
     requestAnimationFrame(raf);
   }

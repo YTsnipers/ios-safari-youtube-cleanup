@@ -4,11 +4,11 @@ English | [繁體中文](README.zh-TW.md)
 
 A working setup for watching YouTube in **iPhone Safari**: no Shorts, no sponsored cards, no "Open in the YouTube app" banner; sound keeps going when you leave and return, and the picture comes back on its own. The experiment log explains why each piece is the way it is.
 
-## The setup (v3.15)
+## The setup (v3.16)
 
 | Goal | Tool | On-device acceptance result |
 |---|---|---|
-| Hide Shorts (home, search, bottom tab), the home-feed sponsored card; search no longer spins forever | [`clean-youtube-v3.15.user.js`](userscripts/clean-youtube-v3.15.user.js) (`ui` module) via the free **Userscripts** app | Works |
+| Hide Shorts (home, search, bottom tab), the home-feed sponsored card; search no longer spins forever | [`clean-youtube-v3.16.user.js`](userscripts/clean-youtube-v3.16.user.js) (`ui` module) via the free **Userscripts** app | Works |
 | Keep playing when switching apps or locking (picture kept) | `play` module + **Vinegar** (the new one, not Classic; paid, check the App Store for the price) | 6 switches: 0 ms sound gap, 0 system pauses |
 | No sound stall when returning to Safari | `play` module (sound and picture split into two elements, see below) | Sound stops 20–70 ms on return |
 | Picture comes back after returning | same | Moving and in sync within 1.5 s |
@@ -21,7 +21,7 @@ A working setup for watching YouTube in **iPhone Safari**: no Shorts, no sponsor
 ### Install
 
 1. Install **Userscripts** from the App Store, enable it in Settings → Apps → Safari → Extensions, allow `youtube.com`.
-2. In the Userscripts app choose a directory under **On My iPhone** (not iCloud), copy `clean-youtube-v3.15.user.js` into it (AirDrop or Files) and **delete older versions** (if two copies run, the second one's playback module disables itself).
+2. In the Userscripts app choose a directory under **On My iPhone** (not iCloud), copy `clean-youtube-v3.16.user.js` into it (AirDrop or Files) and **delete older versions** (if two copies run, the second one's playback module disables itself).
 3. Open `m.youtube.com`. The bottom **Shorts** tab disappears when the script is active.
 4. Install **Vinegar**, enable only **Vinegar** in Safari extensions (turn off Vinegar Classic), and turn on **Autoplay Next Video** in its settings.
 5. Optional: offload the YouTube app (Settings → General → iPhone Storage → YouTube → Offload App) to get rid of the banner.
@@ -92,7 +92,7 @@ Details, numbers and the reasoning are in [docs/findings.md](docs/findings.md).
 Every release runs the full acceptance suite on a cabled iPhone and ships only if everything passes.
 
 ```bash
-tools/device/ship.sh userscripts/clean-youtube-v3.15.user.js
+tools/device/ship.sh userscripts/clean-youtube-v3.16.user.js
 ```
 
 It needs `ios_webkit_debug_proxy` (Safari Web Inspector access) and `pymobiledevice3` (app switching, screenshots); the phone needs Developer Mode and Safari Web Inspector on. The checks live in [`tools/device/accept.mjs`](tools/device/accept.mjs): autoplay after reload, opening a new video, 6 rounds of leave/return stalls, timeline dragging, pause then switch, next track, leaving without a tap, tap does not pause, pause then play, next track after a long idle (foreground and background).
