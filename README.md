@@ -62,7 +62,7 @@ const CYT = { ui: true, play: true };
 | The first return right after opening a new video sometimes stalls 0.1–0.3 s | Present in older versions too; cause not found |
 | Memory over a full night of playback is not yet measured | Only 40 track changes in a row were tested (642 MB; the iOS limit is about 1.5 GB) |
 
-Cause, fix and how to re-verify each problem: [docs/problems.zh-TW.md](docs/problems.zh-TW.md) (Traditional Chinese).
+Cause, fix and how to re-verify each problem: [docs/problems.md](docs/problems.md).
 
 ## Log
 

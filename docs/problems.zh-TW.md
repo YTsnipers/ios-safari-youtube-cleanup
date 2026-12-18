@@ -1,5 +1,7 @@
 # 問題與解法對照表
 
+[English](problems.md) | 繁體中文
+
 每個遇過的問題：症狀、原因、解法，以及日後怎麼重新驗證。iOS、YouTube 或 Vinegar 更新後，照「怎麼驗」那欄重跑就知道還有沒有效。
 
 最後更新：2026-12-18，腳本 v3.16，iOS 27.2.1。介面類問題的完整實驗見 [findings.zh-TW.md](findings.zh-TW.md)。
