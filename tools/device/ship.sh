@@ -9,6 +9,8 @@ D="$(cd "$(dirname "$0")" && pwd)"
 FV=$(basename "$F" | sed -n 's/.*-v\([0-9.]*\)\.user\.js/\1/p')
 HV=$(sed -n 's|^// @version *||p' "$F"); CV=$(sed -n "s/.*const VERSION = '\([^']*\)'.*/\1/p" "$F")
 [ "$FV" = "$HV" ] && [ "$FV" = "$CV" ] || { echo "版本號不一致：檔名 ${FV}、@version ${HV}、VERSION ${CV}"; exit 2; }
+# 驗收不准比上一版多固定 sleep（新驗收項一律用 until()）
+node "$D/gate.mjs" lint || exit 2
 "$D/install.sh" "$F"
 if node "$D/accept.mjs"; then
   cp "$F" ~/Downloads/ && echo "已複製到 ~/Downloads/$(basename "$F")"

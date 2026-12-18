@@ -66,6 +66,12 @@ function record(id, name, pass, detail, timing = false) {
   console.log(`${pass ? 'PASS' : waived(r) ? 'KNOWN' : 'FAIL'}  ${id}. ${name}  ${detail}${waived(r) ? `  〔已知例外：${KNOWN[id].why}；${KNOWN[id].approved}，${KNOWN[id].expires} 到期〕` : ''}`);
 }
 
+// 換頁／重新整理只用這個（url 給 null ＝清日誌後重新整理）：先標記舊頁，等到新頁的主元素在播才回來。
+// 不要自己寫「換頁＋sleep」：舊頁還會回答一陣子，固定等待不是太短（量到舊頁）就是太長（拖慢全套）
+async function go(url, max = 12000) {
+  ev(url ? `window.__oldPage=1; location.href=${JSON.stringify(url)},1` : `window.__oldPage=1; sessionStorage.removeItem('cyt-log'); setTimeout(()=>location.reload(),100), 'r'`);
+  return until(() => A(`!window.__oldPage&&!!a.v()&&!a.v().paused&&a.v().currentTime>0.5`), max);
+}
 async function ensurePlaying() {
   const s = A(`{p:a.v().paused,m:a.v().muted}`);
   if (s.m) Ag(`a.unmute()`);
@@ -88,8 +94,7 @@ async function pausePlay() {
 const CHECKS = {
   // 1. 重新整理後自動播放
   async 1() {
-    ev(`window.__oldPage=1; sessionStorage.removeItem('cyt-log'); setTimeout(()=>location.reload(),100), 'r'`);
-    await sleep(800);
+    await go(null, 9000);
     // 等到「已在播」而且相關影片清單長出來（使用者看到的「載完」）才往下，不然下一項點不到連結
     const lines = (await until(() => { const l = A(`window.__oldPage||![...document.querySelectorAll('a[href*="/watch?v="]')].some(${SAFE_LINK})?null:a.since('00')`); return l && l.some((x) => /已在播/.test(x)) && l; }, 9000)) || A(`a.since('00')`);
     const ms = num(/已在播.*載入後 (\d+)ms/, lines)[0];
@@ -189,8 +194,7 @@ const CHECKS = {
   async 6() {
     // 規格：專輯／合輯（Mix）自動下一首；單支影片片尾只有重播鍵，YouTube 本來就不接。用之前實測過的音樂 Mix 測
     const mix = process.env.MIX || 'https://m.youtube.com/watch?v=PZGwZwGQTlk&list=RD0ZUo_HhB564';
-    ev(`window.__oldPage=1; location.href=${JSON.stringify(mix)},1`); await sleep(800);
-    await until(() => A(`!window.__oldPage&&!!a.v()&&!a.v().paused&&a.v().currentTime>0.5`), 12000);
+    await go(mix);
     await ensurePlaying();
     const id0 = A(`new URLSearchParams(location.search).get('v')`);
     A(`a.P().seekTo(a.v().duration-3,true),1`);
@@ -202,9 +206,7 @@ const CHECKS = {
   // 7. 重新整理後沒點就切走（使用者 2026-12-16 定：照樣靜音自動播、不加提示，他自己點開聲音）
   // iOS 不准沒點過的頁面有聲播放（實機：背景硬開聲音當場被系統暫停）。要守住的是：切走 10 秒回來影片還在播、點一下就有聲
   async 7() {
-    ev(`window.__oldPage=1; sessionStorage.removeItem('cyt-log'); setTimeout(()=>location.reload(),100), 'r'`);
-    await sleep(800);
-    await until(() => A(`window.__oldPage?null:!!a.v()&&!a.v().paused&&a.v().currentTime>0.5`), 9000);
+    await go(null, 9000);
     const t0 = A(`a.v().currentTime`);
     leave(); await sleep(10000); back(); await sleep(1500);
     const s = A(`{p:a.v().paused,m:a.v().muted,ct:a.v().currentTime}`);
@@ -248,8 +250,7 @@ const CHECKS = {
       dlg:[...document.querySelectorAll('dialog')].some(d=>(d.open||d.offsetParent)&&/Continue watching|繼續觀賞|继续观看/.test(d.textContent))}`;
     const txt = (s, id0) => `換曲${s.id !== id0 ? '✓' : '✗'} ${s.p ? '暫停' : '在播'} t=${s.ct.toFixed(1)}${s.dlg ? ' 跳出「要繼續觀賞嗎」' : ''}`;
     for (const bg of [false, true]) {
-      ev(`window.__oldPage=1; location.href=${JSON.stringify(mix)},1`); await sleep(800);
-      await until(() => A(`!window.__oldPage&&!!a.v()&&!a.v().paused&&a.v().currentTime>0.5`), 12000);
+      await go(mix);
       await ensurePlaying();
       const id0 = A(`new URLSearchParams(location.search).get('v')`);
       A(`(window._lact=Date.now()-40*60*1000,a.P().seekTo(a.v().duration-4,true),1)`);
