@@ -60,6 +60,9 @@ const CYT = { ui: true, play: true };
 | A new video takes 0.4–1.6 s to start, about 5 s with an ad | YouTube's server-side ad countdown and first download; the script cannot change it |
 | After a reload, leaving before any tap keeps the sound muted | iOS does not allow audible playback before a tap; unmuting in the background makes the system pause it at once. One tap after returning turns sound on |
 | The first return right after opening a new video sometimes stalls 0.1–0.3 s | Present in older versions too; cause not found |
+| Memory over a full night of playback is not yet measured | Only 40 track changes in a row were tested (642 MB; the iOS limit is about 1.5 GB) |
+
+Cause, fix and how to re-verify each problem: [docs/problems.zh-TW.md](docs/problems.zh-TW.md) (Traditional Chinese).
 
 ## Log
 
