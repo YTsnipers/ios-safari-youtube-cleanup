@@ -11,6 +11,16 @@ HV=$(sed -n 's|^// @version *||p' "$F"); CV=$(sed -n "s/.*const VERSION = '\([^'
 [ "$FV" = "$HV" ] && [ "$FV" = "$CV" ] || { echo "版本號不一致：檔名 ${FV}、@version ${HV}、VERSION ${CV}"; exit 2; }
 # 驗收不准比上一版多固定 sleep（新驗收項一律用 until()）
 node "$D/gate.mjs" lint || exit 2
+# 新加的驗收項要先在上一版（git HEAD 裡最新的腳本）失敗：抓不到舊 bug 的驗收只會假過（規則 2）
+NEW=$(node "$D/gate.mjs" new)
+if [ -n "$NEW" ]; then
+  OLDF=$(git -C "$D" ls-tree --full-name --name-only HEAD :/userscripts/ | grep "user.js$" | sort -V | tail -1)
+  T=$(mktemp -d); git -C "$D" show "HEAD:$OLDF" > "$T/$(basename "$OLDF")"
+  echo "新驗收項 $(echo "$NEW" | sed -n 2p)：先在上一版 $(basename "$OLDF") 跑，要失敗"
+  "$D/install.sh" "$T/$(basename "$OLDF")"
+  node "$D/accept.mjs" "$(echo "$NEW" | sed -n 1p)" | tee "$T/old.txt" || true
+  node "$D/gate.mjs" old "$T/old.txt" "$(echo "$NEW" | sed -n 2p)" || exit 3
+fi
 "$D/install.sh" "$F"
 if node "$D/accept.mjs"; then
   cp "$F" ~/Downloads/ && echo "已複製到 ~/Downloads/$(basename "$F")"

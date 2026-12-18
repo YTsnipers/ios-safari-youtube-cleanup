@@ -7,7 +7,7 @@
 | # | 規則 | 誰在擋 | 抓到過的錯 |
 |---|---|---|---|
 | 1 | 交付腳本只走 `tools/device/ship.sh <檔>`：版本同步 → 實機安裝 → 實機全套驗收 → 全過才複製到 ~/Downloads | ship.sh（版本不同步 exit 2；驗收沒過不複製） | 沒實機測就交付、版本號三處不一致 |
-| 2 | 修 bug 不刪驗收項；新 bug 先加一項會在舊版失敗的驗收，再修 | accept.mjs（v3.8 第 4 項失敗、v3.10 第 4b/4c 失敗，已實證） | 一修就退化 |
+| 2 | 修 bug 不刪驗收項；新 bug 先加一項會在舊版失敗的驗收，再修 | `gate.mjs new／old`（ship.sh 找出比 git HEAD 多的驗收項，先裝 HEAD 裡最新的腳本跑那幾項，沒全失敗就 exit 3）；拿 v3.14 實機輸出驗過：9c／10 放行、在 v3.14 會過的 9／9b 被擋 | 一修就退化；第 4 項在壞掉的 v3.10 上全過；v3.15 第 10 項、9c 初版經 agy 審出會假過 |
 | 3 | 驗收要走**使用者的路徑**，不是 API 捷徑：先用 `elementFromPoint` 確認手指會落在哪個元素，再對那個元素操作。只叫 `movie_player.seekTo()` 的驗收不算數 | accept.mjs 4b（手指落點＝看得到的進度條）、4c（對手指下的元素改時間，聲音要跟過去） | 第 4 項用 seekTo 全過，使用者手指拖兩次都壞（v3.10） |
 | 4 | 驗收只在 Safari 的 m.youtube.com/watch 內操作，只點 `ytm-media-item a.media-item-thumbnail-container` | accept.mjs `GUARD`、`SAFE_LINK` | 點到「打開 App」跳 App Store |
 | 5 | 不請使用者驗收。需要真手指的項目，先寫成規則 3 的落點＋模擬檢查；真的做不到才請他，而且只請一次、說清楚要做的單一動作 | 判斷題（無機械檢查） | 一再請他拖、他說「不要一直叫我驗收」 |
